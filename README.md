@@ -1,70 +1,190 @@
-# Sportfit — Gestão Esportiva
+# Sportfit — Plataforma de Gestão Esportiva
 
-Plataforma de gestão esportiva para entidades, federações, clubes e atletas, reorganizada em **5 grandes áreas e 33 módulos integrados** com operação independente por entidade.
+O Sportfit é uma plataforma administrativa e portal público para entidades esportivas, federações, clubes, atletas, competições e circuitos. A interface foi preparada para operação por modalidade, com recursos específicos para natação e esportes aquáticos.
+
+## Requisitos
+
+- Node.js 20.19 ou superior
+- Node.js 22.12 ou superior, em alternativa
+- npm
 
 ## Executar localmente
-
-Use Node.js 20.19 ou superior, ou 22.12 ou superior.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Abra o endereço exibido pelo Vite. Para gerar a versão de distribuição, execute `npm run build`.
+Abra o endereço informado pelo Vite. Para validar a compilação e gerar os arquivos de produção:
 
-## Estrutura reorganizada do painel
+```bash
+npm run build
+```
 
-### Administração geral
-- **Dashboard**: visão consolidada da plataforma ou espaço independente da entidade selecionada, com alertas de pendências, próximos eventos, resumo financeiro, classificação do circuito e auditoria recente.
-- **Usuários**: contas de acesso vinculadas a perfis e entidades.
-- **Perfis de gestão**: matriz editável de permissões por área, aprovações e financeiro (com seletor de perfil ativo no topo do painel).
-- **Histórico**: log de auditoria automático com filtros e exportação CSV.
-- **Relatórios gerenciais**: consolidado esportivo, institucional e financeiro por entidade com exportação CSV.
+Os arquivos distribuíveis são gerados na pasta `dist/`.
+
+## Visão geral
+
+A interface atual inclui:
+
+- Área administrativa com visão inicial em Circuitos e Temporadas
+- Portal público com calendário, entidades, modalidades, clubes, notícias e resultados
+- Persistência local no navegador
+- Dados de demonstração restauráveis pelo painel
+- Navegação por perfil de gestão e seleção da entidade ativa
+- Interface responsiva para desktop e dispositivos móveis
+
+## Recursos implementados
+
+### Administração
+
+- Dashboard gerencial
+- Usuários com perfil, entidade, clube, cargo e permissões operacionais
+- Convites, reenvio de convite, bloqueio e reativação
+- Perfis de gestão com matriz de permissões
+- Histórico de auditoria
+- Relatórios gerenciais com exportação CSV
 
 ### Gestão institucional
-- **Entidades e Federações**: cadastro e gestão independente por organização, com painel de governança e acesso direto ao espaço da entidade.
-- **Dirigentes e responsáveis**: diretoria, cargos e mandatos.
-- **Clubes e Associações**: cadastro institucional independente de clubes.
-- **Filiações e vínculos**: abas de vínculos **Clubes ↔ Entidades** (com geração opcional de anuidade) e **Modalidades ↔ Entidades** (solicitação, aprovação e suspensão).
-- **Parceiros e patrocinadores**: cadastro único de patrocinadores, cotas contratuais e controle de publicação no portal.
+
+- Entidades, federações, ligas e organizadores
+- Logo, cor identificadora, contatos e dados institucionais
+- Dirigentes e responsáveis por mandato
+- Clubes e associações com dados cadastrais, bancários, documentos e contatos setoriais
+- Filiações entre clube e entidade
+- Habilitação de modalidades por organização
+- Parceiros e patrocinadores com destaque no portal
 
 ### Gestão esportiva
-- **Modalidades**: catálogo central e habilitações independentes por entidade (somente modalidades aprovadas ficam disponíveis para novos eventos).
-- **Categorias**: faixas etárias, gêneros, provas e divisões técnicas.
-- **Atletas**: cadastro central único com verificação de duplicidade por documento, perfil esportivo completo, histórico de vínculos e fluxo de **transferência de clube** preservando o histórico.
-- **Equipes**: elencos por clube, modalidade e categoria.
-- **Eventos e Campeonatos**: ciclo de vida completo, modalidades habilitadas, preços individuais e por equipe e barra de capacidade.
-- **Inscrições**: suporte a inscrições **individuais e por equipe**, bloqueio de duplicidade e geração automática de cobrança em Gestão financeira.
-- **Resultados**: lançamento, revisão e publicação oficial alimentando automaticamente rankings e circuitos.
-- **Rankings e Recordes**: ranking geral recalculado dos resultados publicados e quadro de recordes homologados/em análise.
-- **Circuitos e Temporadas**: etapas vinculadas a eventos com pesos, tabela de pontos personalizável, regra de descarte e matriz de pontuação acumulada (individual e por clube).
+
+- Catálogo central de modalidades
+- Regras aquáticas por modalidade
+- Categorias e classes de faixa etária
+- Gênero, nação, idade mínima, idade máxima e soma de idades
+- Provas individuais e por revezamento
+- Código, distância, unidade, estilo e escopo da prova
+- Atletas com cadastro, documentos, classificação funcional e vínculos
+- Elencos e componentes ordenados de revezamento
+- Equipes por clube, entidade, modalidade e categoria
+- Eventos e campeonatos com período, local, capacidade e situação
+- Piscina de 25 m, 50 m ou 25 jardas
+- Raias, touchpads, sistemas de cronometragem e placar eletrônico
+- Índices AQUA 2026, IPC e MASTER
+- Etapas, quotas, taxas e limites por competição
+- Inscrições individuais e por equipe
+- Validação de duplicidade e elegibilidade por categoria
+- Tempo de entrada, série, raia e status de balizamento
+- Resultados de rascunho, revisão e publicação
+- Desqualificação, motivo de DQ, reação e pontuação indexada
+- Rankings gerais, ranking por clube e classificação acumulada
+- Quadros por naipe e tipo de prova
+- Melhores etapas, mínimo de etapas, bônus e critérios de desempate
+- Relatórios de inscritos, startlist, resultados, arbitragem e circuito
+- Impressão/exportação direta para PDF pelo navegador
 
 ### Gestão financeira
-- **Receitas** e **Despesas**: lançamentos por categoria, centro de custo, origem e evento.
-- **Contas a receber** e **Contas a pagar**: títulos pendentes/atrasados com baixa rápida sincronizada às inscrições.
-- **Pagamentos de inscrições**: conciliação direta entre cobranças e inscrições, confirmação e estorno integrado.
-- **Reembolsos**: registro de devoluções parciais ou integrais vinculadas ao pagamento original.
-- **Fluxo de caixa**: comparativo mensal realizado vs previsto com gráfico de barras e saldo acumulado.
-- **Relatórios financeiros**: resultado líquido por evento, agrupamento por categoria e exportação CSV.
 
-### Gestão do portal
-- **Notícias**, **Banners**, **Documentos**, **Notificações** e **Atendimento**.
-- **Parceiros**: visão de curadoria/destaque no portal alimentada diretamente pelo cadastro único de *Gestão institucional*.
+- Receitas e despesas
+- Contas a receber e contas a pagar
+- Pagamentos de inscrições
+- Reembolsos
+- Fluxo de caixa
+- Relatórios financeiros e exportação CSV
+- Destinatário geral ou setorial em cobranças manuais
+
+### Portal público
+
+- Calendário oficial de competições
+- Notícias, banners e documentos
+- Clubes, entidades e modalidades
+- Rankings e circuitos
+- Recordes e resultados publicados
+- Logos de entidades e clubes
+- Contato e solicitação de filiação
+- Inscrição na newsletter
 
 ## Dados e persistência
 
-- Os dados são persistidos no navegador (`sportfit-workspace-v2`) com migração automática da versão anterior (`sportfit-workspace-v1`), quando existir.
-- A aplicação inicia com dados de demonstração completos (2 entidades independentes, modalidades habilitadas e pendentes, atletas com histórico de transferência, inscrições individuais e por equipe, circuito ativo com pontuação acumulada e financeiro integrado).
-- No Dashboard é possível restaurar o exemplo completo ou limpar os dados locais.
+A versão atual usa armazenamento local no navegador:
 
-## Próximos passos (evolução para produção)
+- Banco principal: `sportfit-workspace-v2`
+- Migração automática do banco anterior `sportfit-workspace-v1`
+- Migrações aditivas para modalidades e provas aquáticas
+- Dados de demonstração incluem entidades, clubes, atletas, competições, circuitos, inscrições, resultados e financeiro
+- O Dashboard permite restaurar a demonstração ou limpar os dados locais
 
-- Conectar backend/API REST ou GraphQL com banco de dados relacional e autenticação real.
-- Integrar gateway de pagamento (Pix, cartão e boleto) com webhooks de confirmação e estorno.
-- Publicar portal público consumindo notícias, banners, documentos, parceiros em destaque, calendário e inscrições.
-- Definir regras definitivas de aprovação e regulamentos específicos de cada modalidade junto às entidades.
+Como não há backend nesta versão, o conteúdo é específico do navegador e do dispositivo em uso.
+
+## Próximos passos
+
+### Fase 1 — Fundação técnica
+
+- Criar API REST ou GraphQL
+- Configurar PostgreSQL ou banco relacional equivalente
+- Migrar persistência local para banco compartilhado
+- Implementar autenticação real com sessões, recuperação de senha e MFA
+- Criar permissões server-side por perfil e entidade
+- Adicionar testes unitários, integração e ponta a ponta
+- Adicionar observabilidade, logs estruturados e monitoramento
+
+### Fase 2 — Operação competitiva
+
+- Concluir balizamento automático por tempo de entrada
+- Implementar séries, raias, cortes e reclassificação
+- Gerar startlists e resultados oficiais em PDF
+- Integrar importação e exportação de arquivos esportivos
+- Integrar cronômetros e sistemas de cronometragem eletrônica
+- Implementar aprovação e revisão formal de resultados
+- Automatizar cálculo AQUA, IPC e MASTER
+- Completar regras específicas de Águas Abertas, Nado Artístico, Polo Aquático e Saltos
+
+### Fase 3 — Pagamentos e comunicação
+
+- Integrar gateway de pagamentos Pix, cartão e boleto
+- Receber confirmação e estorno por webhooks
+- Automatizar cobrança individual e cobrança do clube
+- Enviar e-mail e WhatsApp transacionais
+- Emitir comprovantes, boletos e recibos
+- Conectar reembolsos ao gateway
+
+### Fase 4 — Portal público e aplicações
+
+- Publicar resultados ao vivo no portal
+- Criar perfis públicos de atleta e clube
+- Publicar balizamentos e startlists
+- Implementar busca pública por competição, modalidade e atleta
+- Adicionar PWA ou aplicativo móvel
+- Criar área dedicada para árbitros, técnicos e operadores
+- Automatizar transmissões e placares eletrônicos
+
+### Fase 5 — Segurança e produção
+
+- Definir políticas de backup e recuperação
+- Criptografar dados sensíveis
+- Executar auditoria de segurança e controle de acesso
+- Configurar HTTPS, CORS, CSP e rate limiting
+- Estabelecer ambientes de homologação e produção
+- Configurar CI/CD e versionamento de migrations
+- Definir retenção de dados e conformidade com LGPD
+
+## Estrutura principal
+
+```text
+src/
+  App.tsx                 Rotas e composição do painel
+  components/             Telas administrativas e portal público
+  domain.ts               Regras, cálculos e exportações
+  storage.ts              Dados de demonstração e persistência local
+  types.ts                Modelos principais
+  navigation.ts           Estrutura de navegação
+  styles.css              Estilos da aplicação
+  image.ts                Upload e validação de logos
+
+docs/
+  ARQUITETURA_FUNCIONAL.md
+public/                   Ativos públicos
+```
 
 ## Documentação
 
-Veja também [Arquitetura funcional](docs/ARQUITETURA_FUNCIONAL.md).
+Consulte também [Arquitetura funcional](docs/ARQUITETURA_FUNCIONAL.md).
