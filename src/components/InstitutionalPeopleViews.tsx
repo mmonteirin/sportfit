@@ -9,7 +9,8 @@ import {
   todayIso,
   uid,
 } from "../domain";
-import type { Clube, Database, Dirigente, PageId } from "../types";
+import type { ClubBankDetails, Clube, Database, Dirigente, PageId } from "../types";
+import { readLogoFile } from "../image";
 import { Icon } from "./Icons";
 import { Badge, EmptyState, Modal } from "./Modal";
 
@@ -27,6 +28,19 @@ function initials(name: string): string {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
+
+const BRAZILIAN_UFS = [
+  ["AC", "Acre"], ["AL", "Alagoas"], ["AP", "Amapá"], ["AM", "Amazonas"], ["BA", "Bahia"], ["CE", "Ceará"],
+  ["DF", "Distrito Federal"], ["ES", "Espírito Santo"], ["GO", "Goiás"], ["MA", "Maranhão"], ["MT", "Mato Grosso"],
+  ["MS", "Mato Grosso do Sul"], ["MG", "Minas Gerais"], ["PA", "Pará"], ["PB", "Paraíba"], ["PR", "Paraná"],
+  ["PE", "Pernambuco"], ["PI", "Piauí"], ["RJ", "Rio de Janeiro"], ["RN", "Rio Grande do Norte"],
+  ["RS", "Rio Grande do Sul"], ["RO", "Rondônia"], ["RR", "Roraima"], ["SC", "Santa Catarina"], ["SP", "São Paulo"],
+  ["SE", "Sergipe"], ["TO", "Tocantins"],
+] as const;
+
+const EMPTY_CLUB_BANK: ClubBankDetails = {
+  instituicao: "", tipoConta: "", agencia: "", digitoAgencia: "", conta: "", digitoConta: "", tipoChavePix: "", chavePix: "",
+};
 
 function mandateProgress(start?: string, end?: string): { pct: number; daysLeft: number | null; state: "ok" | "soon" | "expired" | "indeterminate" } {
   if (!start || !end) return { pct: 0, daysLeft: null, state: "indeterminate" };
@@ -460,6 +474,8 @@ export function ClubesView({
   const [draft, setDraft] = useState<Clube | null>(null);
   const [editing, setEditing] = useState(false);
   const [inspect, setInspect] = useState<Clube | null>(null);
+  const [organizationId, setOrganizationId] = useState("");
+  const [sectorEmailDraft, setSectorEmailDraft] = useState({ setor: "", email: "" });
 
   const filtered = useMemo(() => {
     const q = search.trim().toLocaleLowerCase("pt-BR");
@@ -489,6 +505,8 @@ export function ClubesView({
 
   function openNew() {
     setEditing(false);
+    setOrganizationId(selectedEntity || db.entidades[0]?.id || "");
+    setSectorEmailDraft({ setor: "", email: "" });
     setDraft({
       id: uid("clb"),
       nome: "",
@@ -500,24 +518,65 @@ export function ClubesView({
       email: "",
       telefone: "",
       situacao: "Ativo",
+      tipo: "Clube",
+      pais: "Brasil",
+      ddiTelefone: "+55",
+      emailsSetoriais: [],
+      corDestaque: "#08785b",
+      dadosBancarios: { ...EMPTY_CLUB_BANK },
+      logoUrl: "",
     });
+  }
+
+  function addSectorEmail() {
+    if (!draft || !sectorEmailDraft.setor.trim() || !sectorEmailDraft.email.trim()) return;
+    setDraft({
+      ...draft,
+      emailsSetoriais: [...(draft.emailsSetoriais || []), { id: uid("mail"), setor: sectorEmailDraft.setor.trim(), email: sectorEmailDraft.email.trim() }],
+    });
+    setSectorEmailDraft({ setor: "", email: "" });
+  }
+
+  function updateClubBank<K extends keyof ClubBankDetails>(key: K, value: ClubBankDetails[K]) {
+    if (!draft) return;
+    setDraft({ ...draft, dadosBancarios: { ...EMPTY_CLUB_BANK, ...draft.dadosBancarios, [key]: value } });
   }
 
   function save(e: FormEvent) {
     e.preventDefault();
-    if (!draft || !draft.nome.trim()) return;
-    setDb((prev) => ({
-      ...prev,
-      clubes: editing
-        ? prev.clubes.map((c) => (c.id === draft.id ? draft : c))
-        : [draft, ...prev.clubes],
-      historico: addAudit(prev, {
-        usuario: actorName,
-        modulo: "Clubes e Associações",
-        acao: editing ? "Edição" : "Criação",
-        resumo: `${editing ? "Atualizado" : "Cadastrado"} clube ${draft.nome}.`,
-      }),
-    }));
+    if (!draft || !draft.nome.trim() || !organizationId) {
+      notify("Informe o nome do clube e a organização.");
+      return;
+    }
+    const clubToSave = { ...draft, organizacaoId: organizationId };
+    const hasOrganizationLink = db.filiacoes.some((affiliation) =>
+      affiliation.clubeId === clubToSave.id && affiliation.entidadeId === organizationId &&
+      affiliation.situacao !== "Encerrado" && affiliation.situacao !== "Recusado"
+    );
+    setDb((prev) => {
+      const hasLink = prev.filiacoes.some((affiliation) =>
+        affiliation.clubeId === clubToSave.id && affiliation.entidadeId === organizationId &&
+        affiliation.situacao !== "Encerrado" && affiliation.situacao !== "Recusado"
+      );
+      return {
+        ...prev,
+        clubes: editing
+          ? prev.clubes.map((c) => (c.id === clubToSave.id ? clubToSave : c))
+          : [clubToSave, ...prev.clubes],
+        filiacoes: hasLink ? prev.filiacoes : [{
+          id: uid("fil"), entidadeId: organizationId, clubeId: clubToSave.id, numeroRegistro: "",
+          inicioVigencia: todayIso(), anuidadeValor: 0, situacao: "Solicitado",
+          observacoes: "Solicitação criada no cadastro institucional do clube.",
+        }, ...prev.filiacoes],
+        historico: addAudit(prev, {
+          usuario: actorName,
+          entidadeId: organizationId,
+          modulo: "Clubes e Associações",
+          acao: editing ? "Edição" : "Criação",
+          resumo: `${editing ? "Atualizado" : "Cadastrado"} clube ${clubToSave.nome}${hasLink ? "." : " · solicitação de filiação criada."}`,
+        }),
+      };
+    });
     setDraft(null);
     notify("Clube salvo com sucesso.");
   }
@@ -633,7 +692,7 @@ export function ClubesView({
                   <article className="modern-card" key={c.id}>
                     <div className="modern-card-body">
                       <div className="mc-head">
-                        <div className="crest-square">{(c.sigla || initials(c.nome)).slice(0, 4)}</div>
+                        <div className="crest-square logo-avatar" style={c.logoUrl ? { background: "#fff" } : c.corDestaque ? { backgroundColor: c.corDestaque } : undefined}>{c.logoUrl ? <img src={c.logoUrl} alt={`Logo ${c.nome}`} /> : (c.sigla || initials(c.nome)).slice(0, 4)}</div>
                         <div className="mc-title">
                           <strong>{c.nome}</strong>
                           <span className="muted-sm">{c.cidade}/{c.estado} · {c.documento || "Sem CNPJ"}</span>
@@ -676,7 +735,13 @@ export function ClubesView({
                           Ver detalhes
                         </button>
                         <div className="row-actions">
-                          <button type="button" className="icon-btn" onClick={() => { setEditing(true); setDraft({ ...c }); }} aria-label="Editar">
+                          <button type="button" className="icon-btn" onClick={() => {
+                            setEditing(true);
+                            const organization = db.filiacoes.find((affiliation) => affiliation.clubeId === c.id && affiliation.situacao !== "Encerrado" && affiliation.situacao !== "Recusado")?.entidadeId;
+                            setOrganizationId(c.organizacaoId || organization || "");
+                            setSectorEmailDraft({ setor: "", email: "" });
+                            setDraft({ ...c, tipo: c.tipo || "Clube", pais: c.pais || "Brasil", paisEndereco: c.paisEndereco || c.pais || "Brasil", ddiTelefone: c.ddiTelefone || "+55", emailsSetoriais: c.emailsSetoriais || [], dadosBancarios: { ...EMPTY_CLUB_BANK, ...c.dadosBancarios } });
+                          }} aria-label="Editar">
                             <Icon name="edit" size={15} />
                           </button>
                           <button type="button" className="icon-btn danger" onClick={() => remove(c)} aria-label="Remover">
@@ -712,8 +777,12 @@ export function ClubesView({
                     return (
                       <tr key={c.id}>
                         <td>
-                          <strong>{c.nome}</strong>
-                          <div className="muted-sm">{c.sigla} · {c.documento || "—"}</div>
+                          <div className="table-person">
+                            <span className="avatar-xs logo-avatar" style={c.logoUrl ? { background: "#fff" } : { background: c.corDestaque || "#08785b", color: "#fff" }}>
+                              {c.logoUrl ? <img src={c.logoUrl} alt={`Logo ${c.nome}`} /> : (c.sigla || initials(c.nome)).slice(0, 3)}
+                            </span>
+                            <div><strong>{c.nome}</strong><div className="muted-sm">{c.sigla} · {c.documento || "—"}</div></div>
+                          </div>
                         </td>
                         <td>{c.cidade}/{c.estado}</td>
                         <td>
@@ -808,47 +877,83 @@ export function ClubesView({
       )}
 
       {draft && (
-        <Modal eyebrow="Clubes e Associações" title={editing ? "Editar clube" : "Novo clube"} onClose={() => setDraft(null)}>
+        <Modal eyebrow="Clubes e Associações" title={editing ? "Editar clube" : "Novo clube"} wide onClose={() => setDraft(null)}>
           <form onSubmit={save}>
-            <div className="fields-grid">
-              <div className="field field-full">
-                <label>Nome do clube / associação *</label>
-                <input required value={draft.nome} onChange={(e) => setDraft({ ...draft, nome: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Sigla</label>
-                <input value={draft.sigla} onChange={(e) => setDraft({ ...draft, sigla: e.target.value.toUpperCase() })} />
-              </div>
-              <div className="field">
-                <label>CNPJ / Documento</label>
-                <input value={draft.documento} onChange={(e) => setDraft({ ...draft, documento: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Cidade</label>
-                <input value={draft.cidade} onChange={(e) => setDraft({ ...draft, cidade: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>UF</label>
-                <input maxLength={2} value={draft.estado} onChange={(e) => setDraft({ ...draft, estado: e.target.value.toUpperCase() })} />
-              </div>
-              <div className="field">
-                <label>Responsável</label>
-                <input value={draft.responsavel} onChange={(e) => setDraft({ ...draft, responsavel: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Telefone</label>
-                <input value={draft.telefone} onChange={(e) => setDraft({ ...draft, telefone: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>E-mail</label>
-                <input type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Situação</label>
-                <select value={draft.situacao} onChange={(e) => setDraft({ ...draft, situacao: e.target.value as Clube["situacao"] })}>
-                  {["Ativo", "Pendente", "Inativo"].map((s) => <option key={s}>{s}</option>)}
-                </select>
-              </div>
+            <div className="club-form-sections">
+              <section className="club-form-section">
+                <div className="wizard-section-heading"><div><h3>Dados cadastrais</h3><p>Identificação, organização responsável e situação do clube.</p></div></div>
+                <div className="fields-grid">
+                  <div className="field field-full"><label>Organização *</label><select required value={organizationId} onChange={(e) => setOrganizationId(e.target.value)}><option value="">Selecione...</option>{db.entidades.map((entity) => <option key={entity.id} value={entity.id}>{entity.nome}</option>)}</select><small>Ao salvar, uma filiação pendente será criada para aprovação em Filiações e vínculos.</small></div>
+                  <div className="field"><label>Nome *</label><input required value={draft.nome} onChange={(e) => setDraft({ ...draft, nome: e.target.value })} /></div>
+                  <div className="field"><label>Nome curto</label><input value={draft.sigla} onChange={(e) => setDraft({ ...draft, sigla: e.target.value.toUpperCase() })} /></div>
+                  <div className="field field-full logo-field"><label>Logo do clube</label><div className="logo-upload-row">{draft.logoUrl && <img className="logo-preview" src={draft.logoUrl} alt="Prévia da logo" />}<input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={(e) => readLogoFile(e.currentTarget.files?.[0], (logoUrl) => setDraft({ ...draft, logoUrl }), (message) => notify(message))} />{draft.logoUrl && <button type="button" className="secondary" onClick={() => setDraft({ ...draft, logoUrl: "" })}>Remover logo</button>}</div><small>PNG, JPG ou SVG · máximo 500 KB</small></div>
+                  <div className="field"><label>Tipo</label><select value={draft.tipo || "Clube"} onChange={(e) => setDraft({ ...draft, tipo: e.target.value as NonNullable<Clube["tipo"]> })}><option>Clube</option><option>Equipe (Escola, Universidade...)</option><option>Seleção Nacional</option><option>Seleção Regional</option></select></div>
+                  <div className="field"><label>Status</label><select value={draft.situacao} onChange={(e) => setDraft({ ...draft, situacao: e.target.value as Clube["situacao"] })}><option>Ativo</option><option>Inativo</option>{draft.situacao === "Pendente" && <option>Pendente</option>}</select></div>
+                  <div className="field"><label>País *</label><select required value={draft.pais || "Brasil"} onChange={(e) => setDraft({ ...draft, pais: e.target.value })}>{["Brasil", "Argentina", "Chile", "Estados Unidos", "Portugal", "Uruguai", "Outro"].map((country) => <option key={country}>{country}</option>)}</select></div>
+                  <div className="field"><label>Licença</label><input value={draft.licenca || ""} onChange={(e) => setDraft({ ...draft, licenca: e.target.value })} /></div>
+                  <div className="field"><label>Cor de destaque</label><div className="club-color-field"><input type="color" value={draft.corDestaque || "#08785b"} onChange={(e) => setDraft({ ...draft, corDestaque: e.target.value })} /><span>{draft.corDestaque || "#08785b"}</span></div></div>
+                </div>
+              </section>
+
+              <section className="club-form-section">
+                <div className="wizard-section-heading"><div><h3>Contato</h3><p>Responsável legal e canais oficiais do clube.</p></div></div>
+                <div className="fields-grid">
+                  <div className="field"><label>Responsável legal</label><input value={draft.responsavel} onChange={(e) => setDraft({ ...draft, responsavel: e.target.value })} /></div>
+                  <div className="field"><label>E-mail</label><input type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></div>
+                  <div className="field"><label>DDI</label><input value={draft.ddiTelefone || "+55"} onChange={(e) => setDraft({ ...draft, ddiTelefone: e.target.value })} /></div>
+                  <div className="field"><label>Telefone</label><input type="tel" value={draft.telefone} onChange={(e) => setDraft({ ...draft, telefone: e.target.value })} /></div>
+                  <div className="field"><label>Internet</label><input type="url" placeholder="https://" value={draft.site || ""} onChange={(e) => setDraft({ ...draft, site: e.target.value })} /></div>
+                  <div className="field"><label>Instagram</label><input value={draft.instagram || ""} onChange={(e) => setDraft({ ...draft, instagram: e.target.value })} placeholder="@perfil" /></div>
+                  <div className="field"><label>Facebook</label><input value={draft.facebook || ""} onChange={(e) => setDraft({ ...draft, facebook: e.target.value })} /></div>
+                </div>
+              </section>
+
+              <section className="club-form-section">
+                <div className="wizard-section-heading"><div><h3>Endereço</h3><p>Endereço institucional e país de registro.</p></div></div>
+                <div className="fields-grid">
+                  <div className="field"><label>CEP</label><input value={draft.cep || ""} onChange={(e) => setDraft({ ...draft, cep: e.target.value })} /></div>
+                  <div className="field"><label>Endereço</label><input value={draft.endereco || ""} onChange={(e) => setDraft({ ...draft, endereco: e.target.value })} /></div>
+                  <div className="field"><label>Número</label><input value={draft.numero || ""} onChange={(e) => setDraft({ ...draft, numero: e.target.value })} /></div>
+                  <div className="field"><label>Bairro</label><input value={draft.bairro || ""} onChange={(e) => setDraft({ ...draft, bairro: e.target.value })} /></div>
+                  <div className="field"><label>Complemento</label><input value={draft.complemento || ""} onChange={(e) => setDraft({ ...draft, complemento: e.target.value })} /></div>
+                  <div className="field"><label>Cidade</label><input value={draft.cidade} onChange={(e) => setDraft({ ...draft, cidade: e.target.value })} /></div>
+                  <div className="field"><label>Estado/UF</label><select value={draft.estado} onChange={(e) => setDraft({ ...draft, estado: e.target.value })}><option value="">Selecione...</option>{BRAZILIAN_UFS.map(([uf, state]) => <option key={uf} value={uf}>{uf} · {state}</option>)}</select></div>
+                  <div className="field"><label>País (endereço)</label><select value={draft.paisEndereco || draft.pais || "Brasil"} onChange={(e) => setDraft({ ...draft, paisEndereco: e.target.value })}>{["Brasil", "Argentina", "Chile", "Estados Unidos", "Portugal", "Uruguai", "Outro"].map((country) => <option key={country}>{country}</option>)}</select></div>
+                </div>
+              </section>
+
+              <section className="club-form-section">
+                <div className="wizard-section-heading"><div><h3>E-mails de contato</h3><p>Endereços por setor, disponíveis para cobranças e comunicações.</p></div></div>
+                <div className="club-sector-email-form"><div className="field"><label>Setor</label><input value={sectorEmailDraft.setor} onChange={(e) => setSectorEmailDraft({ ...sectorEmailDraft, setor: e.target.value })} placeholder="Financeiro, Secretaria..." /></div><div className="field"><label>E-mail</label><input type="email" value={sectorEmailDraft.email} onChange={(e) => setSectorEmailDraft({ ...sectorEmailDraft, email: e.target.value })} placeholder="setor@clube.org.br" /></div><button type="button" className="secondary" onClick={addSectorEmail}><Icon name="plus" size={15} /> Adicionar e-mail</button></div>
+                {draft.emailsSetoriais?.length ? <div className="club-sector-email-list">{draft.emailsSetoriais.map((item) => <div className="club-sector-email-row" key={item.id}><span><strong>{item.setor}</strong><small>{item.email}</small></span><button type="button" className="icon-btn" aria-label={`Remover e-mail de ${item.setor}`} onClick={() => setDraft({ ...draft, emailsSetoriais: draft.emailsSetoriais?.filter((email) => email.id !== item.id) })}><Icon name="close" size={15} /></button></div>)}</div> : <p className="muted-sm">Nenhum e-mail setorial cadastrado.</p>}
+              </section>
+
+              <section className="club-form-section">
+                <div className="wizard-section-heading"><div><h3>Documentos</h3><p>Dados fiscais, registro e constituição jurídica.</p></div></div>
+                <div className="fields-grid">
+                  <div className="field"><label>CNPJ</label><input value={draft.documento} onChange={(e) => setDraft({ ...draft, documento: e.target.value })} placeholder="00.000.000/0000-00" /><small>Créditos: Ilimitados</small></div>
+                  <div className="field"><label>Razão social</label><input value={draft.razaoSocial || ""} onChange={(e) => setDraft({ ...draft, razaoSocial: e.target.value })} /></div>
+                  <div className="field"><label>Inscrição municipal</label><input value={draft.inscricaoMunicipal || ""} onChange={(e) => setDraft({ ...draft, inscricaoMunicipal: e.target.value })} /></div>
+                  <div className="field"><label>Inscrição estadual</label><input value={draft.inscricaoEstadual || ""} onChange={(e) => setDraft({ ...draft, inscricaoEstadual: e.target.value })} /></div>
+                  <div className="field"><label>Natureza jurídica</label><input value={draft.naturezaJuridica || ""} onChange={(e) => setDraft({ ...draft, naturezaJuridica: e.target.value })} /></div>
+                  <div className="field"><label>Data de fundação</label><input type="date" value={draft.dataFundacao || ""} onChange={(e) => setDraft({ ...draft, dataFundacao: e.target.value })} /></div>
+                </div>
+              </section>
+
+              <section className="club-form-section">
+                <div className="wizard-section-heading"><div><h3>Dados bancários</h3><p>Conta para repasses e recebimentos via PIX.</p></div></div>
+                <div className="fields-grid">
+                  <div className="field"><label>Instituição financeira</label><input value={draft.dadosBancarios?.instituicao || ""} onChange={(e) => updateClubBank("instituicao", e.target.value)} /></div>
+                  <div className="field"><label>Tipo de conta</label><select value={draft.dadosBancarios?.tipoConta || ""} onChange={(e) => updateClubBank("tipoConta", e.target.value as ClubBankDetails["tipoConta"])}><option value="">Selecione...</option>{["Corrente", "Poupança", "Pagamento", "Salário"].map((type) => <option key={type}>{type}</option>)}</select></div>
+                  <div className="field"><label>Agência</label><input value={draft.dadosBancarios?.agencia || ""} onChange={(e) => updateClubBank("agencia", e.target.value)} /></div>
+                  <div className="field"><label>Dígito da agência</label><input value={draft.dadosBancarios?.digitoAgencia || ""} onChange={(e) => updateClubBank("digitoAgencia", e.target.value)} /></div>
+                  <div className="field"><label>Conta</label><input value={draft.dadosBancarios?.conta || ""} onChange={(e) => updateClubBank("conta", e.target.value)} /></div>
+                  <div className="field"><label>Dígito da conta</label><input value={draft.dadosBancarios?.digitoConta || ""} onChange={(e) => updateClubBank("digitoConta", e.target.value)} /></div>
+                  <div className="field"><label>Tipo da chave PIX</label><select value={draft.dadosBancarios?.tipoChavePix || ""} onChange={(e) => updateClubBank("tipoChavePix", e.target.value as ClubBankDetails["tipoChavePix"])}><option value="">Selecione...</option>{["CPF", "CNPJ", "Telefone", "E-mail", "Chave aleatória (EVP)", "Sem Chave", "Usar Agência/Conta"].map((type) => <option key={type}>{type}</option>)}</select></div>
+                  {draft.dadosBancarios?.tipoChavePix && !["Sem Chave", "Usar Agência/Conta"].includes(draft.dadosBancarios.tipoChavePix) && <div className="field"><label>Chave PIX</label><input value={draft.dadosBancarios.chavePix} onChange={(e) => updateClubBank("chavePix", e.target.value)} /></div>}
+                  {draft.dadosBancarios?.tipoChavePix === "Usar Agência/Conta" && <div className="field field-full"><div className="inline-info">O clube utilizará os dados de agência e conta informados acima para recebimentos.</div></div>}
+                </div>
+              </section>
             </div>
             <div className="dialog-actions">
               <button type="button" className="secondary" onClick={() => setDraft(null)}>Cancelar</button>

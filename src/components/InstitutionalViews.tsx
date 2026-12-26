@@ -13,6 +13,7 @@ import {
   uid,
 } from "../domain";
 import type { Database, Entidade, FiliacaoClube, PageId, Parceiro } from "../types";
+import { readLogoFile } from "../image";
 import { Icon } from "./Icons";
 import { Badge, EmptyState, Modal } from "./Modal";
 
@@ -98,6 +99,7 @@ export function EntidadesView({
       situacao: "Pendente",
       observacoes: "",
       criadoEm: todayIso(),
+      logoUrl: "",
     });
   }
 
@@ -262,8 +264,8 @@ export function EntidadesView({
                     <div className="card-accent" style={{ background: ent.corTema || "#005be8" }} />
                     <div className="modern-card-body">
                       <div className="mc-head">
-                        <div className="entity-avatar" style={{ background: `linear-gradient(135deg, ${ent.corTema || "#005be8"}, #10264b)` }}>
-                          {ent.sigla.slice(0, 4) || "ENT"}
+                        <div className="entity-avatar logo-avatar" style={{ background: ent.logoUrl ? "#fff" : `linear-gradient(135deg, ${ent.corTema || "#005be8"}, #10264b)` }}>
+                          {ent.logoUrl ? <img src={ent.logoUrl} alt={`Logo ${ent.nome}`} /> : (ent.sigla.slice(0, 4) || "ENT")}
                         </div>
                         <div className="mc-title">
                           <strong>{ent.nome}</strong>
@@ -350,8 +352,8 @@ export function EntidadesView({
                       <tr key={ent.id}>
                         <td>
                           <div className="table-person">
-                            <span className="avatar-xs" style={{ background: ent.corTema || "#005be8", color: "#fff" }}>
-                              {ent.sigla.slice(0, 3)}
+                            <span className="avatar-xs logo-avatar" style={ent.logoUrl ? { background: "#fff" } : { background: ent.corTema || "#005be8", color: "#fff" }}>
+                              {ent.logoUrl ? <img src={ent.logoUrl} alt={`Logo ${ent.nome}`} /> : ent.sigla.slice(0, 3)}
                             </span>
                             <div>
                               <strong>{ent.nome}</strong>
@@ -518,6 +520,7 @@ export function EntidadesView({
                 <label>Sigla *</label>
                 <input required value={draft.sigla} onChange={(e) => setDraft({ ...draft, sigla: e.target.value.toUpperCase() })} />
               </div>
+              <div className="field field-full logo-field"><label>Logo da entidade/federação</label><div className="logo-upload-row">{draft.logoUrl && <img className="logo-preview" src={draft.logoUrl} alt="Prévia da logo" />}<input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={(e) => readLogoFile(e.currentTarget.files?.[0], (logoUrl) => setDraft({ ...draft, logoUrl }), (message) => notify(message))} />{draft.logoUrl && <button type="button" className="secondary" onClick={() => setDraft({ ...draft, logoUrl: "" })}>Remover logo</button>}</div><small>PNG, JPG ou SVG · máximo 500 KB</small></div>
               <div className="field">
                 <label>Tipo</label>
                 <select value={draft.tipo} onChange={(e) => setDraft({ ...draft, tipo: e.target.value as Entidade["tipo"] })}>

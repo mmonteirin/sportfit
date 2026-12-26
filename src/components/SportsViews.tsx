@@ -4,6 +4,7 @@ import {
   computeCircuitStandings,
   computeRankings,
   formatDate,
+  printTableReport,
   getActiveAthleteLink,
   getAthleteName,
   getCategoryName,
@@ -19,13 +20,22 @@ import {
   todayIso,
   uid,
 } from "../domain";
+import { readLogoFile } from "../image";
 import type {
   Atleta,
+  AthleteEmergencyContact,
+  AthleteSportLinkDraft,
+  CompetitionConfig,
+  CompetitionStage,
   Circuito,
+  CircuitFrame,
+  CircuitFrameGender,
+  CircuitTieBreaker,
   Database,
   EtapaCircuito,
   Evento,
   EventStatus,
+  FunctionalClassificationStatus,
   Inscricao,
   Modalidade,
   Recorde,
@@ -313,12 +323,27 @@ export function ModalidadesView({ db, selectedEntity, actorName, setDb, notify }
 // ============================================================
 // 2. Atletas (Cadastro central + Histórico esportivo + Transferências)
 // ============================================================
+const FUNCTIONAL_STATUSES: FunctionalClassificationStatus[] = ["Sem status", "Nova", "Em Revisão", "Em Observação", "Confirmada (CPB)", "Confirmada (IPC)"];
+const DISABILITY_TYPES = ["Geral (não oficial)", "Física", "Visual", "Intelectual", "Auditiva (não oficial)"];
+const BLOOD_TYPES = ["Não informado / Limpar", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+const EMPTY_FUNCTIONAL_CLASSIFICATION: NonNullable<Atleta["classificacaoFuncional"]> = {
+  livreCostasBorboleta: { classe: "", status: "Sem status" },
+  peito: { classe: "", status: "Sem status" },
+  medley: { classe: "", status: "Sem status" },
+  tipoDeficiencia: "",
+  codigosExcecao: [],
+  tagsElegibilidade: [],
+  licencaIpc: "",
+};
+const EMPTY_ATHLETE_ADDRESS = { cep: "", logradouro: "", numero: "", bairro: "", complemento: "", cidade: "", estado: "Paraná", pais: "Brasil" };
+
 export function AtletasView({ db, selectedEntity, actorName, setDb, notify }: SharedProps) {
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<Atleta | null>(null);
   const [editing, setEditing] = useState(false);
   const [profile, setProfile] = useState<Atleta | null>(null);
   const [profileTab, setProfileTab] = useState<"historico" | "inscricoes" | "resultados">("historico");
+  const [emergencyContactDraft, setEmergencyContactDraft] = useState({ nome: "", ddi: "+55", telefone: "", parentesco: "" });
   const [transfer, setTransfer] = useState<{
     clubeId: string;
     entidadeId: string;
@@ -345,11 +370,44 @@ export function AtletasView({ db, selectedEntity, actorName, setDb, notify }: Sh
   }, [db.atletas, db.vinculosAtleta, selectedEntity, search]);
 
   const duplicateMatch = useMemo(() => {
-    if (!draft || editing) return null;
+    if (!draft) return null;
     const norm = normalizeDoc(draft.documento);
     if (norm.length < 5) return null;
-    return db.atletas.find((a) => normalizeDoc(a.documento) === norm) || null;
-  }, [draft, editing, db.atletas]);
+    return db.atletas.find((a) => a.id !== draft.id && normalizeDoc(a.documento) === norm) || null;
+  }, [draft, db.atletas]);
+
+  function updateFunctionalStroke(stroke: "livreCostasBorboleta" | "peito" | "medley", key: "classe" | "status", value: string) {
+    if (!draft) return;
+    const current = draft.classificacaoFuncional || EMPTY_FUNCTIONAL_CLASSIFICATION;
+    const nextStroke = key === "status"
+      ? { ...current[stroke], status: value as FunctionalClassificationStatus }
+      : { ...current[stroke], classe: value };
+    setDraft({ ...draft, classificacaoFuncional: { ...current, [stroke]: nextStroke } });
+  }
+
+  function updateAthleteAddress(key: keyof typeof EMPTY_ATHLETE_ADDRESS, value: string) {
+    if (!draft) return;
+    setDraft({
+      ...draft,
+      endereco: { ...EMPTY_ATHLETE_ADDRESS, ...draft.endereco, [key]: value },
+      ...(key === "cidade" ? { cidade: value } : {}),
+    });
+  }
+
+  function updateSportLink(index: number, key: keyof AthleteSportLinkDraft, value: string) {
+    if (!draft) return;
+    const links = [...(draft.vinculosEsportivos || [])];
+    links[index] = { ...links[index], [key]: value };
+    if (key === "entidadeId") links[index].clubeId = "";
+    setDraft({ ...draft, vinculosEsportivos: links });
+  }
+
+  function addEmergencyContact() {
+    if (!draft || !emergencyContactDraft.nome.trim() || !emergencyContactDraft.telefone.trim()) return;
+    const contact: AthleteEmergencyContact = { ...emergencyContactDraft, id: uid("emg") };
+    setDraft({ ...draft, contatosEmergencia: [...(draft.contatosEmergencia || []), contact] });
+    setEmergencyContactDraft({ nome: "", ddi: "+55", telefone: "", parentesco: "" });
+  }
 
   function saveAthlete(e: FormEvent) {
     e.preventDefault();
@@ -358,18 +416,51 @@ export function AtletasView({ db, selectedEntity, actorName, setDb, notify }: Sh
       notify("Já existe um atleta com este documento no cadastro central. Abra o perfil existente para vincular.");
       return;
     }
-    setDb((prev) => ({
-      ...prev,
-      atletas: editing
-        ? prev.atletas.map((a) => (a.id === draft.id ? draft : a))
-        : [draft, ...prev.atletas],
-      historico: addAudit(prev, {
-        usuario: actorName,
-        modulo: "Atletas",
-        acao: editing ? "Edição" : "Criação",
-        resumo: `${editing ? "Atualizado" : "Cadastrado"} atleta central ${draft.nome}.`,
-      }),
-    }));
+    const athleteLinks = draft.vinculosEsportivos || [];
+    if (athleteLinks.some((link) => !link.entidadeId || !link.clubeId)) {
+      notify("Complete a entidade e o clube de cada vínculo esportivo.");
+      return;
+    }
+    const savedAthlete = { ...draft, atualizadoEm: todayIso() };
+    setDb((prev) => {
+      const currentActiveLinks = prev.vinculosAtleta.filter((link) => link.atletaId === draft.id && link.situacao === "Ativo");
+      const retainedLinkIds = new Set<string>();
+      const savedLinks = athleteLinks.map((link) => {
+        const existing = currentActiveLinks.find((current) =>
+          !retainedLinkIds.has(current.id) && current.modalidadeId === link.modalidadeId &&
+          current.entidadeId === link.entidadeId && current.clubeId === link.clubeId
+        );
+        if (existing) {
+          retainedLinkIds.add(existing.id);
+          return { ...existing, categoriaId: link.categoriaId || undefined, registroFederativo: link.registroFederativo || undefined };
+        }
+        return {
+          id: uid("va"), atletaId: draft.id, entidadeId: link.entidadeId, clubeId: link.clubeId,
+          modalidadeId: link.modalidadeId, categoriaId: link.categoriaId || undefined,
+          registroFederativo: link.registroFederativo || undefined, dataInicio: todayIso(), situacao: "Ativo" as const,
+        };
+      });
+      const closedLinks = currentActiveLinks
+        .filter((link) => !retainedLinkIds.has(link.id))
+        .map((link) => ({ ...link, situacao: "Encerrado" as const, dataFim: todayIso(), motivoEncerramento: "Vínculo removido no cadastro do atleta" }));
+      return {
+        ...prev,
+        atletas: editing
+          ? prev.atletas.map((a) => (a.id === savedAthlete.id ? savedAthlete : a))
+          : [savedAthlete, ...prev.atletas],
+        vinculosAtleta: [
+          ...prev.vinculosAtleta.filter((link) => link.atletaId !== draft.id || link.situacao !== "Ativo"),
+          ...closedLinks,
+          ...savedLinks,
+        ],
+        historico: addAudit(prev, {
+          usuario: actorName,
+          modulo: "Atletas",
+          acao: editing ? "Edição" : "Criação",
+          resumo: `${editing ? "Atualizado" : "Cadastrado"} atleta central ${draft.nome}.`,
+        }),
+      };
+    });
     setDraft(null);
     notify("Atleta salvo no cadastro central.");
   }
@@ -439,7 +530,18 @@ export function AtletasView({ db, selectedEntity, actorName, setDb, notify }: Sh
               modalidadePrincipalId: db.modalidades[0]?.id || "",
               situacao: "Ativo",
               criadoEm: todayIso(),
+              pais: "Brasil",
+              classificacaoFuncional: structuredClone(EMPTY_FUNCTIONAL_CLASSIFICATION),
+              filiacao: { genitor1Nome: "", genitor1Genero: "", genitor2Nome: "", genitor2Genero: "" },
+              endereco: { ...EMPTY_ATHLETE_ADDRESS },
+              usarCin: false,
+              tipoSanguineo: "",
+              alergias: "",
+              contatosEmergencia: [],
+              vinculosEsportivos: [],
+              logoUrl: "",
             });
+            setEmergencyContactDraft({ nome: "", ddi: "+55", telefone: "", parentesco: "" });
           }}
         >
           <Icon name="plus" size={16} /> Novo atleta
@@ -463,8 +565,8 @@ export function AtletasView({ db, selectedEntity, actorName, setDb, notify }: Sh
               const totalReg = db.inscricoes.filter((i) => i.atletaId === a.id).length;
               return (
                 <article className="record" key={a.id}>
-                  <div className="record-main">
-                    <strong>{a.nome}</strong>
+                  <div className="record-main athlete-record-main">
+                    <div className="athlete-logo-row">{a.logoUrl ? <img className="athlete-logo" src={a.logoUrl} alt={`Logo ${a.nome}`} /> : <div className="athlete-logo fallback">{a.nome.slice(0, 2).toUpperCase()}</div>}<strong>{a.nome}</strong></div>
                     <div className="record-meta">
                       <span><em>Doc.:</em> {a.documento || "—"}</span>
                       <span><em>Modalidade:</em> {getSportName(db, a.modalidadePrincipalId)}</span>
@@ -490,7 +592,18 @@ export function AtletasView({ db, selectedEntity, actorName, setDb, notify }: Sh
                       className="icon-btn"
                       onClick={() => {
                         setEditing(true);
-                        setDraft({ ...a });
+                        setDraft({
+                          ...a,
+                          classificacaoFuncional: a.classificacaoFuncional || structuredClone(EMPTY_FUNCTIONAL_CLASSIFICATION),
+                          filiacao: a.filiacao || { genitor1Nome: "", genitor1Genero: "", genitor2Nome: "", genitor2Genero: "" },
+                          endereco: { ...EMPTY_ATHLETE_ADDRESS, ...a.endereco },
+                          contatosEmergencia: a.contatosEmergencia || [],
+                          vinculosEsportivos: db.vinculosAtleta.filter((link) => link.atletaId === a.id && link.situacao === "Ativo").map((link) => ({
+                            modalidadeId: link.modalidadeId, entidadeId: link.entidadeId, clubeId: link.clubeId,
+                            categoriaId: link.categoriaId || "", registroFederativo: link.registroFederativo || "",
+                          })),
+                        });
+                        setEmergencyContactDraft({ nome: "", ddi: "+55", telefone: "", parentesco: "" });
                       }}
                       aria-label="Editar"
                     >
@@ -657,60 +770,105 @@ export function AtletasView({ db, selectedEntity, actorName, setDb, notify }: Sh
       )}
 
       {draft && (
-        <Modal eyebrow="Cadastro central único" title={editing ? "Editar atleta" : "Novo atleta"} onClose={() => setDraft(null)}>
+        <Modal eyebrow="Cadastro central único" title={editing ? "Editar atleta" : "Novo atleta"} wide onClose={() => setDraft(null)}>
           <form onSubmit={saveAthlete}>
             {duplicateMatch && (
               <div className="inline-warning">
                 <strong>Cadastro existente encontrado:</strong> {duplicateMatch.nome} ({duplicateMatch.documento}). Use o perfil existente para adicionar vínculo em outra entidade ou clube.
               </div>
             )}
-            <div className="fields-grid">
-              <div className="field field-full">
-                <label>Nome completo *</label>
-                <input required value={draft.nome} onChange={(e) => setDraft({ ...draft, nome: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>CPF / Documento *</label>
-                <input required placeholder="000.000.000-00" value={draft.documento} onChange={(e) => setDraft({ ...draft, documento: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Nascimento</label>
-                <input type="date" value={draft.nascimento} onChange={(e) => setDraft({ ...draft, nascimento: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Gênero</label>
-                <select value={draft.genero} onChange={(e) => setDraft({ ...draft, genero: e.target.value as Atleta["genero"] })}>
-                  {["Masculino", "Feminino", "Outro"].map((g) => <option key={g}>{g}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label>Modalidade principal</label>
-                <select value={draft.modalidadePrincipalId} onChange={(e) => setDraft({ ...draft, modalidadePrincipalId: e.target.value })}>
-                  {db.modalidades.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label>E-mail</label>
-                <input type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Telefone</label>
-                <input value={draft.telefone} onChange={(e) => setDraft({ ...draft, telefone: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Cidade</label>
-                <input value={draft.cidade} onChange={(e) => setDraft({ ...draft, cidade: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Responsável legal (menores)</label>
-                <input value={draft.responsavelLegal || ""} onChange={(e) => setDraft({ ...draft, responsavelLegal: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Situação</label>
-                <select value={draft.situacao} onChange={(e) => setDraft({ ...draft, situacao: e.target.value as Atleta["situacao"] })}>
-                  {["Ativo", "Inativo", "Suspenso"].map((s) => <option key={s}>{s}</option>)}
-                </select>
-              </div>
+            <div className="athlete-form-sections">
+              <section className="athlete-form-section">
+                <div className="wizard-section-heading"><div><h3>Dados principais</h3><p>Identificação civil, esportiva e federativa.</p></div><span className="muted-sm">Atualizado em: {draft.atualizadoEm ? formatDate(draft.atualizadoEm) : "—"}</span></div>
+                <div className="fields-grid">
+                  <div className="field field-full logo-field"><label>Foto ou logo do atleta</label><div className="logo-upload-row">{draft.logoUrl && <img className="logo-preview" src={draft.logoUrl} alt="Prévia da foto ou logo" />}<input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={(e) => readLogoFile(e.currentTarget.files?.[0], (logoUrl) => setDraft({ ...draft, logoUrl }), (message) => notify(message))} />{draft.logoUrl && <button type="button" className="secondary" onClick={() => setDraft({ ...draft, logoUrl: "" })}>Remover imagem</button>}</div><small>PNG, JPG ou SVG · máximo 500 KB</small></div>
+                  <div className="field"><label>Nome completo *</label><input required value={draft.nome} onChange={(e) => setDraft({ ...draft, nome: e.target.value })} /></div>
+                  <div className="field"><label>Nome social</label><input value={draft.nomeSocial || ""} onChange={(e) => setDraft({ ...draft, nomeSocial: e.target.value })} /></div>
+                  <div className="field"><label>Nome em eventos</label><input value={draft.nomeEventos || ""} onChange={(e) => setDraft({ ...draft, nomeEventos: e.target.value })} /></div>
+                  <div className="field"><label>CPF *</label><div className="document-search-row"><input required placeholder="000.000.000-00" value={draft.documento} onChange={(e) => setDraft({ ...draft, documento: e.target.value })} /><button type="button" className="secondary" aria-label="Buscar CPF" onClick={() => notify(duplicateMatch ? `Atleta localizado: ${duplicateMatch.nome}.` : "Nenhum atleta encontrado com este CPF.")}><Icon name="search" size={16} /> Buscar</button></div></div>
+                  <div className="field"><label>Data de nascimento *</label><input type="date" required value={draft.nascimento} onChange={(e) => setDraft({ ...draft, nascimento: e.target.value })} /></div>
+                  <div className="field"><label>Gênero *</label><select required value={draft.genero} onChange={(e) => setDraft({ ...draft, genero: e.target.value as Atleta["genero"] })}>{["Masculino", "Feminino", "Misto", "Outro"].map((gender) => <option key={gender}>{gender}</option>)}</select></div>
+                  <div className="field"><label>País *</label><select required value={draft.pais || "Brasil"} onChange={(e) => setDraft({ ...draft, pais: e.target.value })}>{["Brasil", "Argentina", "Chile", "Estados Unidos", "Portugal", "Uruguai", "Outro"].map((country) => <option key={country}>{country}</option>)}</select></div>
+                  <div className="field"><label>Licença federativa</label><input value={draft.licenca || ""} onChange={(e) => setDraft({ ...draft, licenca: e.target.value })} /></div>
+                  <div className="field"><label>Modalidade principal</label><select value={draft.modalidadePrincipalId} onChange={(e) => setDraft({ ...draft, modalidadePrincipalId: e.target.value })}>{db.modalidades.map((sport) => <option key={sport.id} value={sport.id}>{sport.nome}</option>)}</select></div>
+                  <div className="field"><label>Situação do cadastro</label><select value={draft.situacao} onChange={(e) => setDraft({ ...draft, situacao: e.target.value as Atleta["situacao"] })}>{["Ativo", "Inativo", "Suspenso"].map((status) => <option key={status}>{status}</option>)}</select></div>
+                </div>
+              </section>
+
+              <section className="athlete-form-section">
+                <div className="wizard-section-heading"><div><h3>Classificação funcional</h3><p>Classes e status específicos por grupo de provas.</p></div></div>
+                <div className="fields-grid">
+                  {([{ key: "livreCostasBorboleta", label: "Livre, Costas e Borboleta" }, { key: "peito", label: "Peito" }, { key: "medley", label: "Medley" }] as const).map((group) => {
+                    const functional = draft.classificacaoFuncional || EMPTY_FUNCTIONAL_CLASSIFICATION;
+                    return <div className="field functional-class-field" key={group.key}><label>{group.label}</label><input aria-label={`Classe: ${group.label}`} value={functional[group.key].classe} onChange={(e) => updateFunctionalStroke(group.key, "classe", e.target.value)} placeholder="Classe" /><select aria-label={`Status: ${group.label}`} value={functional[group.key].status} onChange={(e) => updateFunctionalStroke(group.key, "status", e.target.value)}>{FUNCTIONAL_STATUSES.map((status) => <option key={status}>{status}</option>)}</select></div>;
+                  })}
+                  <div className="field"><label>Tipo de deficiência</label><select value={draft.classificacaoFuncional?.tipoDeficiencia || ""} onChange={(e) => { const current = draft.classificacaoFuncional || EMPTY_FUNCTIONAL_CLASSIFICATION; setDraft({ ...draft, classificacaoFuncional: { ...current, tipoDeficiencia: e.target.value } }); }}><option value="">Selecione...</option>{DISABILITY_TYPES.map((type) => <option key={type}>{type}</option>)}</select></div>
+                  <div className="field"><label>Códigos de exceção</label><input value={(draft.classificacaoFuncional?.codigosExcecao || []).join(", ")} onChange={(e) => { const current = draft.classificacaoFuncional || EMPTY_FUNCTIONAL_CLASSIFICATION; setDraft({ ...draft, classificacaoFuncional: { ...current, codigosExcecao: e.target.value.split(",").map((value) => value.trim()).filter(Boolean) } }); }} placeholder="Separados por vírgula" /></div>
+                  <div className="field"><label>Nível (tags de elegibilidade)</label><input value={(draft.classificacaoFuncional?.tagsElegibilidade || []).join(", ")} onChange={(e) => { const current = draft.classificacaoFuncional || EMPTY_FUNCTIONAL_CLASSIFICATION; setDraft({ ...draft, classificacaoFuncional: { ...current, tagsElegibilidade: e.target.value.split(",").map((value) => value.trim()).filter(Boolean) } }); }} placeholder="Ex.: Nacional, Junior" /></div>
+                  <div className="field"><label>Licença (IPC)</label><input value={draft.classificacaoFuncional?.licencaIpc || ""} onChange={(e) => { const current = draft.classificacaoFuncional || EMPTY_FUNCTIONAL_CLASSIFICATION; setDraft({ ...draft, classificacaoFuncional: { ...current, licencaIpc: e.target.value } }); }} /></div>
+                  <details className="functional-help field-full"><summary>Como preencher classe e status</summary><p>Informe a classe funcional conforme a modalidade e o grupo de provas. Use “Nova” para classificação solicitada, “Em revisão” ou “Em observação” durante a avaliação e “Confirmada” somente após homologação pela entidade indicada (CPB ou IPC).</p></details>
+                </div>
+              </section>
+
+              <section className="athlete-form-section">
+                <div className="wizard-section-heading"><div><h3>Filiação e contato</h3><p>Responsáveis familiares e canais de comunicação.</p></div></div>
+                <div className="fields-grid">
+                  <div className="field"><label>Genitor 1</label><input value={draft.filiacao?.genitor1Nome || ""} onChange={(e) => setDraft({ ...draft, filiacao: { ...(draft.filiacao || { genitor1Nome: "", genitor1Genero: "", genitor2Nome: "", genitor2Genero: "" }), genitor1Nome: e.target.value } })} /></div>
+                  <div className="field"><label>Gênero do genitor 1</label><select value={draft.filiacao?.genitor1Genero || ""} onChange={(e) => setDraft({ ...draft, filiacao: { ...(draft.filiacao || { genitor1Nome: "", genitor1Genero: "", genitor2Nome: "", genitor2Genero: "" }), genitor1Genero: e.target.value as "Masculino" | "Feminino" | "" } })}><option value="">Selecione...</option><option>Masculino</option><option>Feminino</option></select></div>
+                  <div className="field"><label>Genitor 2</label><input value={draft.filiacao?.genitor2Nome || ""} onChange={(e) => setDraft({ ...draft, filiacao: { ...(draft.filiacao || { genitor1Nome: "", genitor1Genero: "", genitor2Nome: "", genitor2Genero: "" }), genitor2Nome: e.target.value } })} /></div>
+                  <div className="field"><label>Gênero do genitor 2</label><select value={draft.filiacao?.genitor2Genero || ""} onChange={(e) => setDraft({ ...draft, filiacao: { ...(draft.filiacao || { genitor1Nome: "", genitor1Genero: "", genitor2Nome: "", genitor2Genero: "" }), genitor2Genero: e.target.value as "Masculino" | "Feminino" | "" } })}><option value="">Selecione...</option><option>Masculino</option><option>Feminino</option></select></div>
+                  <div className="field"><label>E-mail</label><input type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></div>
+                  <div className="field"><label>DDI</label><input value={draft.ddiTelefone || "+55"} onChange={(e) => setDraft({ ...draft, ddiTelefone: e.target.value })} /></div>
+                  <div className="field"><label>Telefone</label><input value={draft.telefone} onChange={(e) => setDraft({ ...draft, telefone: e.target.value })} /></div>
+                  <div className="field"><label>Responsável legal (menores)</label><input value={draft.responsavelLegal || ""} onChange={(e) => setDraft({ ...draft, responsavelLegal: e.target.value })} /></div>
+                </div>
+              </section>
+
+              <section className="athlete-form-section">
+                <div className="wizard-section-heading"><div><h3>Endereço</h3><p>Localização residencial e país de residência.</p></div></div>
+                <div className="fields-grid">
+                  <div className="field"><label>CEP</label><input value={draft.endereco?.cep || ""} onChange={(e) => updateAthleteAddress("cep", e.target.value)} /></div>
+                  <div className="field"><label>Endereço</label><input value={draft.endereco?.logradouro || ""} onChange={(e) => updateAthleteAddress("logradouro", e.target.value)} /></div>
+                  <div className="field"><label>Número</label><input value={draft.endereco?.numero || ""} onChange={(e) => updateAthleteAddress("numero", e.target.value)} /></div>
+                  <div className="field"><label>Bairro</label><input value={draft.endereco?.bairro || ""} onChange={(e) => updateAthleteAddress("bairro", e.target.value)} /></div>
+                  <div className="field"><label>Complemento</label><input value={draft.endereco?.complemento || ""} onChange={(e) => updateAthleteAddress("complemento", e.target.value)} /></div>
+                  <div className="field"><label>Cidade</label><input value={draft.endereco?.cidade || draft.cidade} onChange={(e) => updateAthleteAddress("cidade", e.target.value)} /></div>
+                  <div className="field"><label>Estado/Província</label><select value={draft.endereco?.estado || "Paraná"} onChange={(e) => updateAthleteAddress("estado", e.target.value)}>{BRAZIL_STATES.map((state) => <option key={state}>{state}</option>)}</select></div>
+                  <div className="field"><label>País</label><select value={draft.endereco?.pais || "Brasil"} onChange={(e) => updateAthleteAddress("pais", e.target.value)}>{["Brasil", "Argentina", "Chile", "Estados Unidos", "Portugal", "Uruguai", "Outro"].map((country) => <option key={country}>{country}</option>)}</select></div>
+                </div>
+              </section>
+
+              <section className="athlete-form-section">
+                <div className="wizard-section-heading"><div><h3>Documentos</h3><p>Documento de identificação e dados de emissão.</p></div></div>
+                <label className="checkbox-line"><input type="checkbox" checked={Boolean(draft.usarCin)} onChange={(e) => setDraft({ ...draft, usarCin: e.target.checked })} /><span>Usar Carteira de Identidade Nacional (CIN)</span></label>
+                <div className="fields-grid">
+                  {draft.usarCin ? <div className="field"><label>CIN</label><input value={draft.cin || ""} onChange={(e) => setDraft({ ...draft, cin: e.target.value })} /></div> : <><div className="field"><label>RG</label><input value={draft.rg || ""} onChange={(e) => setDraft({ ...draft, rg: e.target.value })} /></div><div className="field"><label>Dígito</label><input value={draft.rgDigito || ""} onChange={(e) => setDraft({ ...draft, rgDigito: e.target.value })} /></div></>}
+                  <div className="field"><label>Órgão emissor</label><input value={draft.orgaoEmissor || ""} onChange={(e) => setDraft({ ...draft, orgaoEmissor: e.target.value })} /></div>
+                  <div className="field"><label>UF de emissão</label><select value={draft.ufDocumento || ""} onChange={(e) => setDraft({ ...draft, ufDocumento: e.target.value })}><option value="">Selecione...</option>{BRAZIL_STATES.map((state) => <option key={state}>{state}</option>)}</select></div>
+                </div>
+              </section>
+
+              <section className="athlete-form-section">
+                <div className="wizard-section-heading"><div><h3>Dados de emergência</h3><p>Informações relevantes para atendimento durante as atividades.</p></div></div>
+                <div className="fields-grid">
+                  <div className="field"><label>Tipo sanguíneo</label><select value={draft.tipoSanguineo || ""} onChange={(e) => setDraft({ ...draft, tipoSanguineo: e.target.value === "Não informado / Limpar" ? "" : e.target.value })}>{BLOOD_TYPES.map((type) => <option key={type} value={type === "Não informado / Limpar" ? "" : type}>{type}</option>)}</select></div>
+                  <div className="field"><label>Alergias</label><select value={draft.alergias === "Não se aplica" ? "Não se aplica" : "Informar"} onChange={(e) => setDraft({ ...draft, alergias: e.target.value === "Não se aplica" ? "Não se aplica" : "" })}><option>Não se aplica</option><option>Informar</option></select>{draft.alergias !== "Não se aplica" && <input value={draft.alergias || ""} onChange={(e) => setDraft({ ...draft, alergias: e.target.value })} placeholder="Descreva alergias" />}</div>
+                  <div className="field field-full"><label>Contatos de emergência</label>{draft.contatosEmergencia?.length ? <div className="emergency-contact-list">{draft.contatosEmergencia.map((contact) => <div className="emergency-contact-row" key={contact.id}><span><strong>{contact.nome}</strong><small>{contact.parentesco || "Contato"} · {contact.ddi} {contact.telefone}</small></span><button type="button" className="icon-btn" aria-label={`Remover ${contact.nome}`} onClick={() => setDraft({ ...draft, contatosEmergencia: draft.contatosEmergencia?.filter((item) => item.id !== contact.id) })}><Icon name="close" size={15} /></button></div>)}</div> : <p className="muted">Nenhum contato de emergência adicionado.</p>}
+                    <div className="emergency-contact-form"><input aria-label="Nome do contato" placeholder="Nome" value={emergencyContactDraft.nome} onChange={(e) => setEmergencyContactDraft({ ...emergencyContactDraft, nome: e.target.value })} /><input aria-label="DDI do contato" value={emergencyContactDraft.ddi} onChange={(e) => setEmergencyContactDraft({ ...emergencyContactDraft, ddi: e.target.value })} /><input aria-label="Telefone do contato" placeholder="Telefone" value={emergencyContactDraft.telefone} onChange={(e) => setEmergencyContactDraft({ ...emergencyContactDraft, telefone: e.target.value })} /><input aria-label="Parentesco do contato" placeholder="Parentesco" value={emergencyContactDraft.parentesco} onChange={(e) => setEmergencyContactDraft({ ...emergencyContactDraft, parentesco: e.target.value })} /><button type="button" className="secondary" onClick={addEmergencyContact}><Icon name="plus" size={15} /> Adicionar</button></div>
+                  </div>
+                </div>
+              </section>
+
+              <section className="athlete-form-section">
+                <div className="wizard-section-heading"><div><h3>Vínculos esportivos</h3><p>Associe o atleta a modalidades, entidades, clubes e categorias.</p></div></div>
+                <div className="athlete-sport-list">{db.modalidades.map((sport) => {
+                  const linkIndex = (draft.vinculosEsportivos || []).findIndex((link) => link.modalidadeId === sport.id);
+                  const link = linkIndex >= 0 ? draft.vinculosEsportivos?.[linkIndex] : undefined;
+                  return <article className="athlete-sport-card" key={sport.id}><div className="athlete-sport-card-head"><span className="athlete-sport-mark">{sport.codigo || sport.nome.slice(0, 3).toUpperCase()}</span><strong>{sport.nome}</strong>{link ? <button type="button" className="secondary sm" onClick={() => setDraft({ ...draft, vinculosEsportivos: draft.vinculosEsportivos?.filter((_, index) => index !== linkIndex) })}>Remover vínculo</button> : <button type="button" className="secondary sm" onClick={() => { const entidadeId = selectedEntity || db.entidades[0]?.id || ""; const affiliatedClubIds = db.filiacoes.filter((affiliation) => affiliation.entidadeId === entidadeId && affiliation.situacao === "Ativo").map((affiliation) => affiliation.clubeId); const clubeId = db.clubes.find((club) => affiliatedClubIds.includes(club.id))?.id || ""; setDraft({ ...draft, vinculosEsportivos: [...(draft.vinculosEsportivos || []), { modalidadeId: sport.id, entidadeId, clubeId, categoriaId: "", registroFederativo: "" }] }); }}>Adicionar vínculo</button>}</div>
+                    {link && <div className="fields-grid athlete-link-fields"><div className="field"><label>Entidade *</label><select required value={link.entidadeId} onChange={(e) => updateSportLink(linkIndex, "entidadeId", e.target.value)}>{db.entidades.map((entity) => <option key={entity.id} value={entity.id}>{entity.nome}</option>)}</select></div><div className="field"><label>Clube *</label><select required value={link.clubeId} onChange={(e) => updateSportLink(linkIndex, "clubeId", e.target.value)}><option value="">Selecione...</option>{db.clubes.filter((club) => db.filiacoes.some((affiliation) => affiliation.entidadeId === link.entidadeId && affiliation.clubeId === club.id && affiliation.situacao === "Ativo")).map((club) => <option key={club.id} value={club.id}>{club.nome}</option>)}</select></div><div className="field"><label>Categoria</label><select value={link.categoriaId} onChange={(e) => updateSportLink(linkIndex, "categoriaId", e.target.value)}><option value="">Selecione...</option>{db.categorias.filter((category) => category.modalidadeId === sport.id).map((category) => <option key={category.id} value={category.id}>{category.nome}</option>)}</select></div><div className="field"><label>Licença / registro federativo</label><input value={link.registroFederativo} onChange={(e) => updateSportLink(linkIndex, "registroFederativo", e.target.value)} /></div></div>}
+                  </article>;
+                })}</div>
+              </section>
             </div>
             <div className="dialog-actions">
               <button type="button" className="secondary" onClick={() => setDraft(null)}>Cancelar</button>
@@ -737,9 +895,42 @@ const EVENT_STATUSES: EventStatus[] = [
   "Cancelado",
 ];
 
+const COMPETITION_STEPS = ["Competição", "Organização", "Inscrições", "Etapas", "Taxas", "Piscina", "Resultados"];
+const BRAZIL_STATES = ["Acre", "Alagoas", "Amapá", "Amazonas", "Bahia", "Ceará", "Distrito Federal", "Espírito Santo", "Goiás", "Maranhão", "Mato Grosso", "Mato Grosso do Sul", "Minas Gerais", "Pará", "Paraíba", "Paraná", "Pernambuco", "Piauí", "Rio de Janeiro", "Rio Grande do Norte", "Rio Grande do Sul", "Rondônia", "Roraima", "Santa Catarina", "São Paulo", "Sergipe", "Tocantins"];
+const PAYMENT_METHODS = ["Boleto Bancário", "Cartão de Crédito", "PIX"];
+const TIMING_SYSTEMS = ["Swiss Timing Quantum", "CTS Gen7", "CTS Dolphin", "CTS Dolphin V6", "Time Drops", "CTS System 6", "CTS System 5", "SST Timer", "IST Timer", "Swiss Timing ARES 21", "Daktronics OmniSport 2000", "Splash TCP", "OSM6", "LSTR"];
+const SCOREBOARDS = ["CTS Scoreboard RS-232", "CTS Dolphin", "CTS Dolphin V6", "Daktronics OmniSport 2000 RTD", "SST Scoreboard Server", "Swiss Timing OSM6", "Swiss Timing Quantum", "Time Drops ao Vivo"];
+
+function createCompetitionConfig(): CompetitionConfig {
+  return {
+    pais: "Brasil", licenca: "", calculoIdade: "Ano de nascimento", idadeMinima: 14, idadeMaxima: 16,
+    reservasRevezamento: 2, limiteInscricoesAtleta: 3, limiteInscricoesRevezamento: 0, indiceTecnico: "AQUA 2026",
+    considerarTemposDesde: "", considerarTemposAte: "", apenasTemposOficiais: false,
+    considerarAberturasRevezamento: false, considerarParciaisRecordes: false, homologarResultados: false,
+    publicarResultados: false, entidadesParticipantes: [], nomeInstalacao: "", endereco: "", numero: "",
+    bairro: "", complemento: "", cidade: "", estado: "Paraná", logoEsquerdo: "", logoDireito: "", logoRodape: "",
+    permitirInscricoes: true, permitirCadastroAtletasTecnicos: false, permitirInclusaoTardia: false,
+    autoInscricao: "Desligada", permitirCortes: true, prazoCancelamentos: "", permitirComponentesRevezamento: true,
+    habilitarParaCBDA: false, excecaoClasseRevezamento: 0, etapas: [], moeda: "BRL",
+    metodosPagamento: ["PIX", "Cartão de Crédito", "Boleto Bancário"], permitirCobrancaIndividual: false,
+    taxaIndividualRegular: 0, taxaIndividualAtrasada: 0, taxaRevezamentoRegular: 0, taxaRevezamentoAtrasada: 0,
+    taxaClube: 0, piscina: "25m (SCM)", primeiraRaia: 1, ultimaRaia: 8, tipoCronometragem: "Automático",
+    touchpads: "2 Touchpads (Near/Far)", sistemasCronometragem: [], placarEletronico: "",
+    pontuarTodasEliminatorias: false, finaisEmFaixas: false, tabelaPontos: "", tabelasRecordes: [], indicesAquaticos: [], regrasEspecificas: "",
+    documentos: [], premiarAte: 3, premiarEliminatorias: false, arbitroGeral: "", escalaArbitragem: "",
+  };
+}
+
 export function EventosView({ db, selectedEntity, actorName, setDb, notify }: SharedProps) {
   const [draft, setDraft] = useState<Evento | null>(null);
   const [editing, setEditing] = useState(false);
+  const [config, setConfig] = useState<CompetitionConfig>(createCompetitionConfig);
+  const [activeStep, setActiveStep] = useState(0);
+  const [documentDraft, setDocumentDraft] = useState("");
+  const [recordTableDraft, setRecordTableDraft] = useState("");
+  const [creatingCircuit, setCreatingCircuit] = useState(false);
+  const [newCircuitName, setNewCircuitName] = useState("");
+  const [newCircuitSeason, setNewCircuitSeason] = useState(String(new Date().getFullYear()));
 
   const list = db.eventos
     .filter((ev) => !selectedEntity || ev.entidadeId === selectedEntity)
@@ -751,22 +942,106 @@ export function EventosView({ db, selectedEntity, actorName, setDb, notify }: Sh
     return db.modalidades.filter((m) => ids.includes(m.id));
   }, [db, draft?.entidadeId]);
 
-  function saveEvent(e: FormEvent) {
-    e.preventDefault();
-    if (!draft || !draft.nome.trim() || !draft.entidadeId || !draft.modalidadeId) return;
+  const compatibleCircuits = useMemo(() => db.circuitos.filter(
+    (circuit) => circuit.entidadeId === draft?.entidadeId && circuit.modalidadeId === draft?.modalidadeId
+  ), [db, draft?.entidadeId, draft?.modalidadeId]);
+
+  function updateConfig<K extends keyof CompetitionConfig>(key: K, value: CompetitionConfig[K]) {
+    setConfig((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function updateStage<K extends keyof CompetitionStage>(id: string, key: K, value: CompetitionStage[K]) {
+    setConfig((prev) => ({
+      ...prev,
+      etapas: prev.etapas.map((stage) => stage.id === id ? { ...stage, [key]: value } : stage),
+    }));
+  }
+
+  function addStage() {
+    const number = config.etapas.length + 1;
+    setConfig((prev) => ({
+      ...prev,
+      etapas: [...prev.etapas, {
+        id: uid("etp"), nome: `${number}ª Etapa`, data: draft?.data || todayIso(),
+        aquecimentoInicio: "07:30", aquecimentoFim: "08:30", inicio: "08:40", fim: "10:35",
+        prazoRevezamento: "08:30", limiteInscricoesAtleta: 3, limiteRevezamento: 0, valorAtleta: 0, valorClube: 0,
+      }],
+    }));
+  }
+
+  function attachLogo(key: "logoEsquerdo" | "logoDireito" | "logoRodape", file?: File) {
+    if (!file) return;
+    if (file.size > 500_000) {
+      notify("A imagem deve ter no máximo 500 KB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => updateConfig(key, typeof reader.result === "string" ? reader.result : "");
+    reader.readAsDataURL(file);
+  }
+
+  function createCircuitForDraft() {
+    if (!draft?.entidadeId || !draft.modalidadeId || !newCircuitName.trim()) {
+      notify("Informe a organização, a modalidade e o nome do circuito.");
+      return;
+    }
+    const circuit: Circuito = {
+      id: uid("cir"), nome: newCircuitName.trim(), entidadeId: draft.entidadeId, modalidadeId: draft.modalidadeId,
+      temporada: newCircuitSeason.trim() || String(new Date().getFullYear()), classificacaoTipo: "Ambas",
+      tabelaPontos: "10, 8, 6, 4, 2, 1", descartes: 0, criterioDesempate: "Maior número de vitórias",
+      observacoes: "", melhoresEtapas: 0, minimoEtapas: 0, bonusTodasEtapas: 0, rankingAtletas: false, quadros: [],
+      situacao: "Planejado",
+    };
     setDb((prev) => ({
       ...prev,
-      eventos: editing
-        ? prev.eventos.map((ev) => (ev.id === draft.id ? draft : ev))
-        : [draft, ...prev.eventos],
+      circuitos: [circuit, ...prev.circuitos],
       historico: addAudit(prev, {
-        usuario: actorName,
-        entidadeId: draft.entidadeId,
-        modulo: "Eventos e Campeonatos",
-        acao: editing ? "Edição" : "Criação",
-        resumo: `${editing ? "Atualizado" : "Criado"} evento ${draft.nome} (${draft.situacao}).`,
+        usuario: actorName, entidadeId: circuit.entidadeId, modulo: "Circuitos e Temporadas", acao: "Criação",
+        resumo: `Circuito ${circuit.nome} (${circuit.temporada}) criado pelo cadastro de competição.`,
       }),
     }));
+    setDraft({ ...draft, circuitoId: circuit.id, tipo: "Etapa de circuito" });
+    setCreatingCircuit(false);
+    notify("Circuito criado e vinculado à competição.");
+  }
+
+  function saveEvent(e: FormEvent) {
+    e.preventDefault();
+    if (!draft || !draft.nome.trim() || !draft.entidadeId || !draft.modalidadeId || !draft.data) {
+      notify("Preencha nome, organização, modalidade e data da competição.");
+      return;
+    }
+    const circuit = db.circuitos.find((item) => item.id === draft.circuitoId && item.entidadeId === draft.entidadeId && item.modalidadeId === draft.modalidadeId);
+    if (!circuit) {
+      notify("Vincule a competição a um circuito da mesma organização e modalidade.");
+      setActiveStep(0);
+      return;
+    }
+    const eventToSave = { ...draft, circuitoId: circuit.id, configuracaoCompeticao: config };
+    setDb((prev) => {
+      const existingStage = prev.etapasCircuito.find((stage) => stage.eventoId === eventToSave.id && stage.circuitoId === circuit.id);
+      const circuitStages = prev.etapasCircuito.filter((stage) => stage.circuitoId === circuit.id && stage.eventoId !== eventToSave.id);
+      const stage: EtapaCircuito = {
+        id: existingStage?.id || uid("etp"), circuitoId: circuit.id, eventoId: eventToSave.id,
+        ordem: existingStage?.ordem || circuitStages.length + 1, nome: eventToSave.nome,
+        peso: existingStage?.peso || 1,
+        situacao: eventToSave.situacao === "Cancelado" ? "Cancelada" : eventToSave.situacao === "Encerrado" || eventToSave.situacao === "Resultados publicados" ? "Concluída" : "Agendada",
+      };
+      return ({
+      ...prev,
+      eventos: editing
+        ? prev.eventos.map((ev) => (ev.id === eventToSave.id ? eventToSave : ev))
+        : [eventToSave, ...prev.eventos],
+      etapasCircuito: [...prev.etapasCircuito.filter((item) => item.eventoId !== eventToSave.id), stage],
+      historico: addAudit(prev, {
+        usuario: actorName,
+        entidadeId: eventToSave.entidadeId,
+        modulo: "Eventos e Campeonatos",
+        acao: editing ? "Edição" : "Criação",
+        resumo: `${editing ? "Atualizado" : "Criado"} evento ${eventToSave.nome} (${eventToSave.situacao}).`,
+      }),
+      });
+    });
     setDraft(null);
     notify("Evento salvo com sucesso.");
   }
@@ -784,13 +1059,17 @@ export function EventosView({ db, selectedEntity, actorName, setDb, notify }: Sh
           className="primary"
           onClick={() => {
             setEditing(false);
+            setConfig(createCompetitionConfig());
+            setActiveStep(0);
             const entId = selectedEntity || db.entidades[0]?.id || "";
             const firstEnabled = getEnabledSportIds(db, entId)[0] || "";
+            const firstCircuit = db.circuitos.find((circuit) => circuit.entidadeId === entId && circuit.modalidadeId === firstEnabled);
             setDraft({
               id: uid("evt"),
               nome: "",
               entidadeId: entId,
               modalidadeId: firstEnabled,
+              circuitoId: firstCircuit?.id || "",
               tipo: "Evento",
               data: todayIso(),
               local: "",
@@ -813,6 +1092,8 @@ export function EventosView({ db, selectedEntity, actorName, setDb, notify }: Sh
         {list.length ? (
           <div className="records">
             {list.map((ev) => {
+              const circuitId = ev.circuitoId || db.etapasCircuito.find((stage) => stage.eventoId === ev.id)?.circuitoId;
+              const circuitName = circuitId ? db.circuitos.find((circuit) => circuit.id === circuitId)?.nome : undefined;
               const count = db.inscricoes.filter((i) => i.eventoId === ev.id && i.situacao !== "Cancelada" && i.situacao !== "Reembolsada").length;
               const pct = ev.capacidade > 0 ? Math.min(100, Math.round((count / ev.capacidade) * 100)) : 0;
               const receitaEv = db.lancamentos
@@ -825,6 +1106,7 @@ export function EventosView({ db, selectedEntity, actorName, setDb, notify }: Sh
                     <div className="record-meta">
                       <span><em>Entidade:</em> {getEntityName(db, ev.entidadeId)}</span>
                       <span><em>Modalidade:</em> {getSportName(db, ev.modalidadeId)}</span>
+                      {circuitName && <span><em>Circuito:</em> {circuitName}</span>}
                       <span><em>Data:</em> {formatDate(ev.data)}</span>
                       <span><em>Local:</em> {ev.local} ({ev.cidade})</span>
                       <span><em>Valores:</em> Indiv. {money(ev.valorInscricao)}{ev.permiteEquipe ? ` · Equipe ${money(ev.valorEquipe || 0)}` : ""}</span>
@@ -841,7 +1123,9 @@ export function EventosView({ db, selectedEntity, actorName, setDb, notify }: Sh
                     className="icon-btn"
                     onClick={() => {
                       setEditing(true);
-                      setDraft({ ...ev });
+                      setConfig(ev.configuracaoCompeticao || createCompetitionConfig());
+                      setActiveStep(0);
+                      setDraft({ ...ev, circuitoId: ev.circuitoId || db.etapasCircuito.find((stage) => stage.eventoId === ev.id)?.circuitoId || "" });
                     }}
                     aria-label="Editar"
                   >
@@ -857,85 +1141,164 @@ export function EventosView({ db, selectedEntity, actorName, setDb, notify }: Sh
       </section>
 
       {draft && (
-        <Modal eyebrow="Eventos e Campeonatos" title={editing ? "Editar evento" : "Novo evento"} onClose={() => setDraft(null)}>
-          <form onSubmit={saveEvent}>
-            <div className="fields-grid">
-              <div className="field field-full">
-                <label>Nome do evento *</label>
-                <input required value={draft.nome} onChange={(e) => setDraft({ ...draft, nome: e.target.value })} />
+        <Modal eyebrow="Eventos e Campeonatos" title={editing ? "Editar competição" : "Cadastro de competição"} wide onClose={() => setDraft(null)}>
+          <div className="competition-wizard">
+            <div className="wizard-summary">
+              <div><strong>Roteiro da competição</strong><span>{draft.nome || "Nova competição"}</span></div>
+              <div className="wizard-progress" role="progressbar" aria-valuemin={1} aria-valuemax={7} aria-valuenow={activeStep + 1}>
+                <span style={{ width: `${((activeStep + 1) / COMPETITION_STEPS.length) * 100}%` }} />
               </div>
-              <div className="field">
-                <label>Entidade organizadora *</label>
-                <select
-                  required
-                  value={draft.entidadeId}
-                  onChange={(e) => setDraft({ ...draft, entidadeId: e.target.value, modalidadeId: "" })}
-                >
-                  <option value="">Selecione...</option>
-                  {db.entidades.map((ent) => <option key={ent.id} value={ent.id}>{ent.nome}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label>Modalidade habilitada *</label>
-                <select required value={draft.modalidadeId} onChange={(e) => setDraft({ ...draft, modalidadeId: e.target.value })}>
-                  <option value="">{enabledSportsForDraft.length ? "Selecione..." : "Nenhuma modalidade aprovada"}</option>
-                  {enabledSportsForDraft.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label>Tipo</label>
-                <select value={draft.tipo} onChange={(e) => setDraft({ ...draft, tipo: e.target.value as Evento["tipo"] })}>
-                  {["Evento", "Campeonato", "Etapa de circuito", "Festival"].map((t) => <option key={t}>{t}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label>Situação</label>
-                <select value={draft.situacao} onChange={(e) => setDraft({ ...draft, situacao: e.target.value as EventStatus })}>
-                  {EVENT_STATUSES.map((s) => <option key={s}>{s}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label>Data *</label>
-                <input type="date" required value={draft.data} onChange={(e) => setDraft({ ...draft, data: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Capacidade</label>
-                <input type="number" min={1} value={draft.capacidade} onChange={(e) => setDraft({ ...draft, capacidade: Number(e.target.value) })} />
-              </div>
-              <div className="field">
-                <label>Local *</label>
-                <input required value={draft.local} onChange={(e) => setDraft({ ...draft, local: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Cidade</label>
-                <input value={draft.cidade} onChange={(e) => setDraft({ ...draft, cidade: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Valor individual (R$)</label>
-                <input type="number" min={0} step="0.01" value={draft.valorInscricao} onChange={(e) => setDraft({ ...draft, valorInscricao: Number(e.target.value) })} />
-              </div>
-              <div className="field">
-                <label>Valor equipe (R$)</label>
-                <input type="number" min={0} step="0.01" value={draft.valorEquipe || 0} onChange={(e) => setDraft({ ...draft, valorEquipe: Number(e.target.value) })} />
-              </div>
-              <div className="field">
-                <label className="checkbox-line">
-                  <input type="checkbox" checked={draft.permiteIndividual} onChange={(e) => setDraft({ ...draft, permiteIndividual: e.target.checked })} />
-                  <span>Aceita inscrição individual</span>
-                </label>
-              </div>
-              <div className="field">
-                <label className="checkbox-line">
-                  <input type="checkbox" checked={draft.permiteEquipe} onChange={(e) => setDraft({ ...draft, permiteEquipe: e.target.checked })} />
-                  <span>Aceita inscrição por equipe</span>
-                </label>
-              </div>
+              <strong>{activeStep + 1} de {COMPETITION_STEPS.length} passos</strong>
             </div>
-            <div className="dialog-actions">
-              <button type="button" className="secondary" onClick={() => setDraft(null)}>Cancelar</button>
-              <button type="submit" className="primary">Salvar evento</button>
-            </div>
-          </form>
+            <nav className="wizard-steps" aria-label="Etapas do cadastro da competição">
+              {COMPETITION_STEPS.map((label, index) => (
+                <button type="button" key={label} className={activeStep === index ? "wizard-step active" : "wizard-step"} onClick={() => setActiveStep(index)} aria-current={activeStep === index ? "step" : undefined}>
+                  <span>{index + 1}</span>{label}
+                </button>
+              ))}
+            </nav>
+
+            <form onSubmit={saveEvent}>
+              <div className="wizard-content">
+                {activeStep === 0 && <section className="wizard-section">
+                  <div className="wizard-section-heading"><div><h3>Dados principais</h3><p>Identificação, faixa etária, critérios técnicos e publicação.</p></div></div>
+                  <div className="fields-grid">
+                    <div className="field field-full"><label>Nome da competição *</label><input required value={draft.nome} onChange={(e) => setDraft({ ...draft, nome: e.target.value })} /></div>
+                    <div className="field"><label>Organização *</label><select required value={draft.entidadeId} onChange={(e) => setDraft({ ...draft, entidadeId: e.target.value, modalidadeId: "", circuitoId: "" })}><option value="">Selecione...</option>{db.entidades.map((ent) => <option key={ent.id} value={ent.id}>{ent.nome}</option>)}</select></div>
+                    <div className="field"><label>Modalidade *</label><select required value={draft.modalidadeId} onChange={(e) => setDraft({ ...draft, modalidadeId: e.target.value, circuitoId: "" })}><option value="">{enabledSportsForDraft.length ? "Selecione..." : "Nenhuma modalidade aprovada"}</option>{enabledSportsForDraft.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}</select></div>
+                    <div className="field field-full"><label>Circuito *</label><div className="circuit-select-row"><select required value={draft.circuitoId || ""} onChange={(e) => setDraft({ ...draft, circuitoId: e.target.value })}><option value="">Selecione um circuito compatível...</option>{compatibleCircuits.map((circuit) => <option key={circuit.id} value={circuit.id}>{circuit.nome} · {circuit.temporada}</option>)}</select><button type="button" className="secondary" onClick={() => setCreatingCircuit((value) => !value)}><Icon name="plus" size={15} /> Criar circuito</button></div><small>Somente circuitos da organização e modalidade selecionadas são exibidos.</small>
+                      {creatingCircuit && <div className="circuit-create-form"><div className="field"><label>Nome do circuito</label><input value={newCircuitName} onChange={(e) => setNewCircuitName(e.target.value)} placeholder="Ex.: Circuito Estadual de Natação" /></div><div className="field"><label>Temporada</label><input value={newCircuitSeason} onChange={(e) => setNewCircuitSeason(e.target.value)} placeholder="2026" /></div><button type="button" className="primary" onClick={createCircuitForDraft}>Criar e vincular</button></div>}
+                    </div>
+                    <div className="field"><label>Tipo</label><select value={draft.tipo} onChange={(e) => setDraft({ ...draft, tipo: e.target.value as Evento["tipo"] })}>{["Evento", "Campeonato", "Etapa de circuito", "Festival"].map((type) => <option key={type}>{type}</option>)}</select></div>
+                    <div className="field"><label>Situação</label><select value={draft.situacao} onChange={(e) => setDraft({ ...draft, situacao: e.target.value as EventStatus })}>{EVENT_STATUSES.map((status) => <option key={status}>{status}</option>)}</select></div>
+                    <div className="field"><label>País</label><input value={config.pais} onChange={(e) => updateConfig("pais", e.target.value)} /></div>
+                    <div className="field"><label>Licença</label><input value={config.licenca} onChange={(e) => updateConfig("licenca", e.target.value)} /></div>
+                    <div className="field"><label>Início do evento *</label><input type="date" required value={draft.data} onChange={(e) => setDraft({ ...draft, data: e.target.value })} /></div>
+                    <div className="field"><label>Fim do evento</label><input type="date" value={draft.dataFim || ""} onChange={(e) => setDraft({ ...draft, dataFim: e.target.value })} /></div>
+                    <div className="field"><label>Capacidade de inscritos</label><input type="number" min={1} value={draft.capacidade} onChange={(e) => setDraft({ ...draft, capacidade: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Cálculo de idade</label><select value={config.calculoIdade} onChange={(e) => updateConfig("calculoIdade", e.target.value as CompetitionConfig["calculoIdade"])}><option>Ano de nascimento</option><option>Idade na competição</option></select></div>
+                    <div className="field"><label>Idade mínima</label><input type="number" min={0} value={config.idadeMinima} onChange={(e) => updateConfig("idadeMinima", Number(e.target.value))} /></div>
+                    <div className="field"><label>Idade máxima</label><input type="number" min={0} value={config.idadeMaxima} onChange={(e) => updateConfig("idadeMaxima", Number(e.target.value))} /></div>
+                    <div className="field"><label>Nº de reservas (revezamento)</label><input type="number" min={0} value={config.reservasRevezamento} onChange={(e) => updateConfig("reservasRevezamento", Number(e.target.value))} /></div>
+                    <div className="field"><label>Limite de provas por atleta</label><input type="number" min={0} value={config.limiteInscricoesAtleta} onChange={(e) => updateConfig("limiteInscricoesAtleta", Number(e.target.value))} /></div>
+                    <div className="field"><label>Índice técnico</label><select value={config.indiceTecnico} onChange={(e) => updateConfig("indiceTecnico", e.target.value as CompetitionConfig["indiceTecnico"])}><option value="AQUA 2026">AQUA Point Scoring (AQUA 2026)</option><option value="IPS">Pontos IPS (paralímpica)</option><option value="MASTER">Pontos MASTER</option></select></div>
+                    <div className="field"><label>Considerar tempos desde</label><input type="date" value={config.considerarTemposDesde} onChange={(e) => updateConfig("considerarTemposDesde", e.target.value)} /></div>
+                    <div className="field"><label>Considerar tempos até</label><input type="date" value={config.considerarTemposAte} onChange={(e) => updateConfig("considerarTemposAte", e.target.value)} /></div>
+                    <div className="field field-full"><label className="checkbox-line"><input type="checkbox" checked={config.apenasTemposOficiais} onChange={(e) => updateConfig("apenasTemposOficiais", e.target.checked)} /><span>Considerar apenas tempos obtidos em competições oficiais</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.homologarResultados} onChange={(e) => updateConfig("homologarResultados", e.target.checked)} /><span>Homologar resultados (competição oficial)</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.publicarResultados} onChange={(e) => updateConfig("publicarResultados", e.target.checked)} /><span>Publicar resultados no site público</span></label></div>
+                  </div>
+                </section>}
+
+                {activeStep === 1 && <section className="wizard-section">
+                  <div className="wizard-section-heading"><div><h3>Organização</h3><p>Entidades participantes, instalação e identificação visual dos relatórios.</p></div></div>
+                  <div className="field"><label>Entidades e federações participantes</label><div className="multi entity-multi">{db.entidades.map((entity) => <label key={entity.id}><input type="checkbox" checked={config.entidadesParticipantes.includes(entity.id)} onChange={(e) => updateConfig("entidadesParticipantes", e.target.checked ? [...config.entidadesParticipantes, entity.id] : config.entidadesParticipantes.filter((id) => id !== entity.id))} /><span>{entity.nome}</span></label>)}</div></div>
+                  <div className="fields-grid wizard-address">
+                    <div className="field field-full"><label>Nome da instalação</label><input value={config.nomeInstalacao || draft.local} onChange={(e) => { updateConfig("nomeInstalacao", e.target.value); setDraft({ ...draft, local: e.target.value }); }} /></div>
+                    <div className="field field-full"><label>Endereço</label><input value={config.endereco} onChange={(e) => updateConfig("endereco", e.target.value)} /></div>
+                    <div className="field"><label>Número</label><input value={config.numero} onChange={(e) => updateConfig("numero", e.target.value)} /></div>
+                    <div className="field"><label>Bairro</label><input value={config.bairro} onChange={(e) => updateConfig("bairro", e.target.value)} /></div>
+                    <div className="field"><label>Complemento</label><input value={config.complemento} onChange={(e) => updateConfig("complemento", e.target.value)} /></div>
+                    <div className="field"><label>Cidade</label><input value={config.cidade || draft.cidade} onChange={(e) => { updateConfig("cidade", e.target.value); setDraft({ ...draft, cidade: e.target.value }); }} /></div>
+                    <div className="field"><label>Estado</label><select value={config.estado} onChange={(e) => updateConfig("estado", e.target.value)}>{BRAZIL_STATES.map((state) => <option key={state}>{state}</option>)}</select></div>
+                  </div>
+                  <div className="logo-upload-grid">{([{ key: "logoEsquerdo", label: "Logo esquerdo para relatórios" }, { key: "logoDireito", label: "Logo direito para relatórios" }, { key: "logoRodape", label: "Logo de rodapé" }] as const).map((logo) => <div className="field logo-upload" key={logo.key}><label>{logo.label}</label><input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={(e) => attachLogo(logo.key, e.currentTarget.files?.[0])} /><small>PNG, JPG ou SVG · máximo 500 KB</small>{config[logo.key] && <img className="logo-preview" src={config[logo.key]} alt={`Prévia: ${logo.label}`} />}</div>)}</div>
+                </section>}
+
+                {activeStep === 2 && <section className="wizard-section">
+                  <div className="wizard-section-heading"><div><h3>Inscrições e controle de acesso</h3><p>Defina quem pode inscrever, alterar e cancelar participações.</p></div></div>
+                  <div className="fields-grid">
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.permitirInscricoes} onChange={(e) => updateConfig("permitirInscricoes", e.target.checked)} /><span>Permitir inscrições</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.permitirCadastroAtletasTecnicos} onChange={(e) => updateConfig("permitirCadastroAtletasTecnicos", e.target.checked)} /><span>Permitir cadastro de atletas por técnicos</span></label></div>
+                    <div className="field field-full"><label className="checkbox-line"><input type="checkbox" checked={config.permitirInclusaoTardia} onChange={(e) => updateConfig("permitirInclusaoTardia", e.target.checked)} /><span>Permitir inclusão tardia em provas e raias livres</span></label><small>O operador de resultados poderá incluir atletas durante o evento.</small></div>
+                    <div className="field"><label>Auto-inscrição de atletas</label><select value={config.autoInscricao} onChange={(e) => updateConfig("autoInscricao", e.target.value as CompetitionConfig["autoInscricao"])}><option value="Desligada">Desligada (só o técnico inscreve)</option><option value="Atleta escolhe provas e paga">Atleta escolhe provas e paga</option><option value="Atleta confirma participação">Atleta só confirma participação</option></select></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={draft.permiteIndividual} onChange={(e) => setDraft({ ...draft, permiteIndividual: e.target.checked })} /><span>Permitir inscrições individuais</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={draft.permiteEquipe} onChange={(e) => setDraft({ ...draft, permiteEquipe: e.target.checked })} /><span>Permitir revezamentos e inscrições por equipe</span></label></div>
+                    <div className="field"><label>Prazo dos cancelamentos</label><input type="datetime-local" value={config.prazoCancelamentos} onChange={(e) => updateConfig("prazoCancelamentos", e.target.value)} /></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.permitirCortes} onChange={(e) => updateConfig("permitirCortes", e.target.checked)} /><span>Permitir cortes e cancelamentos</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.permitirComponentesRevezamento} onChange={(e) => updateConfig("permitirComponentesRevezamento", e.target.checked)} /><span>Permitir indicação de componentes de revezamento</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.habilitarParaCBDA} onChange={(e) => updateConfig("habilitarParaCBDA", e.target.checked)} /><span>Habilitar competição para clubes filiados à CBDA</span></label></div>
+                    <div className="field"><label>Exceções de classe no revezamento (por equipe)</label><input type="number" min={0} value={config.excecaoClasseRevezamento} onChange={(e) => updateConfig("excecaoClasseRevezamento", Number(e.target.value))} /></div>
+                  </div>
+                </section>}
+
+                {activeStep === 3 && <section className="wizard-section">
+                  <div className="wizard-section-heading"><div><h3>Etapas</h3><p>Horários, aquecimento, prazo de revezamento, limites e taxas por etapa.</p></div><button type="button" className="secondary" onClick={addStage}><Icon name="plus" size={15} /> Nova etapa</button></div>
+                  {config.etapas.length ? <div className="competition-stages">{config.etapas.map((stage, index) => <article className="competition-stage" key={stage.id}>
+                    <div className="stage-top"><strong>{stage.nome || `${index + 1}ª Etapa`}</strong><button type="button" className="icon-btn" aria-label={`Remover ${stage.nome}`} onClick={() => setConfig((prev) => ({ ...prev, etapas: prev.etapas.filter((item) => item.id !== stage.id) }))}><Icon name="close" size={15} /></button></div>
+                    <div className="fields-grid">
+                      <div className="field"><label>Descrição</label><input value={stage.nome} onChange={(e) => updateStage(stage.id, "nome", e.target.value)} /></div>
+                      <div className="field"><label>Data</label><input type="date" value={stage.data} onChange={(e) => updateStage(stage.id, "data", e.target.value)} /></div>
+                      <div className="field"><label>Aquecimento: início</label><input type="time" value={stage.aquecimentoInicio} onChange={(e) => updateStage(stage.id, "aquecimentoInicio", e.target.value)} /></div>
+                      <div className="field"><label>Aquecimento: fim</label><input type="time" value={stage.aquecimentoFim} onChange={(e) => updateStage(stage.id, "aquecimentoFim", e.target.value)} /></div>
+                      <div className="field"><label>Início das provas</label><input type="time" value={stage.inicio} onChange={(e) => updateStage(stage.id, "inicio", e.target.value)} /></div>
+                      <div className="field"><label>Fim previsto</label><input type="time" value={stage.fim} onChange={(e) => updateStage(stage.id, "fim", e.target.value)} /></div>
+                      <div className="field"><label>Prazo para informar revezamentos</label><input type="time" value={stage.prazoRevezamento} onChange={(e) => updateStage(stage.id, "prazoRevezamento", e.target.value)} /></div>
+                      <div className="field"><label>Limite de provas por atleta</label><input type="number" min={0} value={stage.limiteInscricoesAtleta} onChange={(e) => updateStage(stage.id, "limiteInscricoesAtleta", Number(e.target.value))} /></div>
+                      <div className="field"><label>Limite de revezamentos (0 = sem limite)</label><input type="number" min={0} value={stage.limiteRevezamento} onChange={(e) => updateStage(stage.id, "limiteRevezamento", Number(e.target.value))} /></div>
+                      <div className="field"><label>Taxa por atleta (R$)</label><input type="number" min={0} step="0.01" value={stage.valorAtleta} onChange={(e) => updateStage(stage.id, "valorAtleta", Number(e.target.value))} /></div>
+                      <div className="field"><label>Taxa do clube (R$)</label><input type="number" min={0} step="0.01" value={stage.valorClube} onChange={(e) => updateStage(stage.id, "valorClube", Number(e.target.value))} /></div>
+                    </div>
+                  </article>)}</div> : <div className="inline-info">Nenhuma etapa cadastrada. Adicione uma para configurar horários e limites individuais.</div>}
+                </section>}
+
+                {activeStep === 4 && <section className="wizard-section">
+                  <div className="wizard-section-heading"><div><h3>Taxas de inscrição</h3><p>Moeda, formas de pagamento e valores regulares ou atrasados.</p></div></div>
+                  <div className="fields-grid">
+                    <div className="field"><label>Moeda</label><select value={config.moeda} onChange={(e) => updateConfig("moeda", e.target.value)}>{["BRL — R$ — Real brasileiro", "AED — د.إ — Dirham dos Emirados Árabes", "ARS — $ — Peso argentino", "AUD — $ — Dólar australiano", "CAD — $ — Dólar canadense", "CLP — $ — Peso chileno", "EUR — € — Euro", "GBP — £ — Libra esterlina", "JPY — ¥ — Iene", "USD — $ — Dólar americano", "UYU — $U — Peso uruguaio"].map((currency) => <option key={currency} value={currency.slice(0, 3)}>{currency}</option>)}</select></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.permitirCobrancaIndividual} onChange={(e) => updateConfig("permitirCobrancaIndividual", e.target.checked)} /><span>Permitir cobrança individual por atleta</span></label></div>
+                    <div className="field field-full"><label>Métodos de pagamento</label><div className="choice-row">{PAYMENT_METHODS.map((method) => <label className="checkbox-line" key={method}><input type="checkbox" checked={config.metodosPagamento.includes(method)} onChange={(e) => updateConfig("metodosPagamento", e.target.checked ? [...config.metodosPagamento, method] : config.metodosPagamento.filter((item) => item !== method))} /><span>{method}</span></label>)}</div></div>
+                    <div className="field"><label>Taxa global por atleta (R$)</label><input type="number" min={0} step="0.01" value={draft.valorInscricao} onChange={(e) => setDraft({ ...draft, valorInscricao: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Taxa global do clube (R$)</label><input type="number" min={0} step="0.01" value={draft.valorEquipe || 0} onChange={(e) => setDraft({ ...draft, valorEquipe: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Lote de inscrição atual</label><input value={draft.loteAtual} onChange={(e) => setDraft({ ...draft, loteAtual: e.target.value })} /></div>
+                    <div className="field"><label>Prova individual: regular (R$)</label><input type="number" min={0} step="0.01" value={config.taxaIndividualRegular} onChange={(e) => updateConfig("taxaIndividualRegular", Number(e.target.value))} /></div>
+                    <div className="field"><label>Prova individual: atrasada (R$)</label><input type="number" min={0} step="0.01" value={config.taxaIndividualAtrasada} onChange={(e) => updateConfig("taxaIndividualAtrasada", Number(e.target.value))} /></div>
+                    <div className="field"><label>Revezamento: regular (R$)</label><input type="number" min={0} step="0.01" value={config.taxaRevezamentoRegular} onChange={(e) => updateConfig("taxaRevezamentoRegular", Number(e.target.value))} /></div>
+                    <div className="field"><label>Revezamento: atrasada (R$)</label><input type="number" min={0} step="0.01" value={config.taxaRevezamentoAtrasada} onChange={(e) => updateConfig("taxaRevezamentoAtrasada", Number(e.target.value))} /></div>
+                  </div>
+                </section>}
+
+                {activeStep === 5 && <section className="wizard-section">
+                  <div className="wizard-section-heading"><div><h3>Piscina e cronometragem</h3><p>Configuração da piscina, raias, dispositivos de tempo e placar.</p></div></div>
+                  <div className="fields-grid">
+                    <div className="field"><label>Piscina</label><select value={config.piscina} onChange={(e) => updateConfig("piscina", e.target.value as CompetitionConfig["piscina"])}><option>25m (SCM)</option><option>50m (LCM)</option><option>25y (SCY)</option></select></div>
+                    <div className="field"><label>Tipo de cronometragem</label><select value={config.tipoCronometragem} onChange={(e) => updateConfig("tipoCronometragem", e.target.value as CompetitionConfig["tipoCronometragem"])}><option>Automático</option><option>Semiautomático</option><option>Manual</option></select></div>
+                    <div className="field"><label>Primeira raia</label><input type="number" min={1} max={20} value={config.primeiraRaia} onChange={(e) => updateConfig("primeiraRaia", Number(e.target.value))} /></div>
+                    <div className="field"><label>Última raia</label><input type="number" min={config.primeiraRaia} max={20} value={config.ultimaRaia} onChange={(e) => updateConfig("ultimaRaia", Number(e.target.value))} /></div>
+                    <div className="field"><label>Touchpads</label><select value={config.touchpads} onChange={(e) => updateConfig("touchpads", e.target.value as CompetitionConfig["touchpads"])}><option>2 Touchpads (Near/Far)</option><option>1 Touchpad (Near)</option></select></div>
+                    <div className="field field-full"><label>Sistemas de cronometragem conectados</label><div className="multi device-grid">{TIMING_SYSTEMS.map((system) => <label key={system}><input type="checkbox" checked={config.sistemasCronometragem.includes(system)} onChange={(e) => updateConfig("sistemasCronometragem", e.target.checked ? [...config.sistemasCronometragem, system] : config.sistemasCronometragem.filter((item) => item !== system))} /><span>{system}</span></label>)}</div></div>
+                    <div className="field field-full"><label>Placar eletrônico</label><select value={config.placarEletronico} onChange={(e) => updateConfig("placarEletronico", e.target.value)}><option value="">Não configurado</option>{SCOREBOARDS.map((board) => <option key={board}>{board}</option>)}</select></div>
+                  </div>
+                  <div className="pool-preview"><div className="pool-caption"><strong>Visualização da piscina</strong><span>{config.piscina}, {Math.max(0, config.ultimaRaia - config.primeiraRaia + 1)} raias</span></div><div className="pool-lanes">{Array.from({ length: Math.min(12, Math.max(0, config.ultimaRaia - config.primeiraRaia + 1)) }, (_, index) => <span key={index}>{config.primeiraRaia + index}</span>)}</div></div>
+                </section>}
+
+                {activeStep === 6 && <section className="wizard-section">
+                  <div className="wizard-section-heading"><div><h3>Resultados, relatórios e premiação</h3><p>Critérios de pontuação, recordes, documentos e arbitragem.</p></div></div>
+                  <div className="fields-grid">
+                    <div className="field"><label>Tabela de pontos</label><input value={config.tabelaPontos} onChange={(e) => updateConfig("tabelaPontos", e.target.value)} placeholder="Nome da tabela padrão" /></div>
+                    <div className="field"><label>Premiar até o lugar</label><input type="number" min={1} value={config.premiarAte} onChange={(e) => updateConfig("premiarAte", Number(e.target.value))} /></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.pontuarTodasEliminatorias} onChange={(e) => updateConfig("pontuarTodasEliminatorias", e.target.checked)} /><span>Pontuar todas as eliminatórias</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.finaisEmFaixas} onChange={(e) => updateConfig("finaisEmFaixas", e.target.checked)} /><span>Balizar finais em faixas (A/B/C)</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.considerarAberturasRevezamento} onChange={(e) => updateConfig("considerarAberturasRevezamento", e.target.checked)} /><span>Considerar aberturas de revezamento para recordes</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.considerarParciaisRecordes} onChange={(e) => updateConfig("considerarParciaisRecordes", e.target.checked)} /><span>Considerar parciais para recordes</span></label></div>
+                    <div className="field"><label className="checkbox-line"><input type="checkbox" checked={config.premiarEliminatorias} onChange={(e) => updateConfig("premiarEliminatorias", e.target.checked)} /><span>Premiar também as eliminatórias</span></label></div>
+                    <div className="field field-full"><h3>Índices aquáticos</h3><p className="muted-sm">Cadastre tempo base e pontos base por prova, sexo e faixa etária.</p><div className="choice-row"><button type="button" className="secondary sm" onClick={() => updateConfig("indicesAquaticos", [...(config.indicesAquaticos || []), { sistema: "AQUA 2026", provaId: "", idadeMin: -1, idadeMax: -1, sexo: "All", tempoBase: "", pontosBase: 1000 }])}><Icon name="plus" size={14} /> Novo índice</button></div></div>
+                    {(config.indicesAquaticos || []).map((index, indexPosition) => <div className="field field-full subcard" key={`${index.sistema}-${indexPosition}`}><div className="fields-grid"><div className="field"><label>Sistema</label><select value={index.sistema} onChange={(e) => updateConfig("indicesAquaticos", (config.indicesAquaticos || []).map((item, position) => position === indexPosition ? { ...item, sistema: e.target.value as typeof item.sistema } : item))}><option>AQUA 2026</option><option>IPC</option><option>MASTER</option></select></div><div className="field"><label>Prova</label><select value={index.provaId} onChange={(e) => updateConfig("indicesAquaticos", (config.indicesAquaticos || []).map((item, position) => position === indexPosition ? { ...item, provaId: e.target.value } : item))}><option value="">Selecione...</option>{db.provas.filter((prova) => prova.modalidadeId === draft.modalidadeId).map((prova) => <option key={prova.id} value={prova.id}>{prova.nome}</option>)}</select></div><div className="field"><label>Sexo</label><select value={index.sexo} onChange={(e) => updateConfig("indicesAquaticos", (config.indicesAquaticos || []).map((item, position) => position === indexPosition ? { ...item, sexo: e.target.value as typeof item.sexo } : item))}>{["All", "Mens", "Womens", "Mixed"].map((gender) => <option key={gender}>{gender}</option>)}</select></div><div className="field"><label>Idade mínima</label><input type="number" min={-1} value={index.idadeMin} onChange={(e) => updateConfig("indicesAquaticos", (config.indicesAquaticos || []).map((item, position) => position === indexPosition ? { ...item, idadeMin: Number(e.target.value) } : item))} /></div><div className="field"><label>Idade máxima</label><input type="number" min={-1} value={index.idadeMax} onChange={(e) => updateConfig("indicesAquaticos", (config.indicesAquaticos || []).map((item, position) => position === indexPosition ? { ...item, idadeMax: Number(e.target.value) } : item))} /></div><div className="field"><label>Tempo base</label><input value={index.tempoBase} onChange={(e) => updateConfig("indicesAquaticos", (config.indicesAquaticos || []).map((item, position) => position === indexPosition ? { ...item, tempoBase: e.target.value } : item))} placeholder="Ex.: 00:24.20" /></div><div className="field"><label>Pontos base</label><input type="number" min={0} value={index.pontosBase} onChange={(e) => updateConfig("indicesAquaticos", (config.indicesAquaticos || []).map((item, position) => position === indexPosition ? { ...item, pontosBase: Number(e.target.value) } : item))} /></div><div className="field field-full"><button type="button" className="secondary sm" onClick={() => updateConfig("indicesAquaticos", (config.indicesAquaticos || []).filter((_, position) => position !== indexPosition))}>Remover índice</button></div></div></div>)}
+                    <div className="field field-full"><label>Regras específicas da modalidade</label><textarea rows={3} value={config.regrasEspecificas || ""} onChange={(e) => updateConfig("regrasEspecificas", e.target.value)} placeholder="Regras locais, desqualificação, revezamento, records e arbitragem" /></div>
+                    <div className="field field-full"><label>Tabelas de recordes</label><div className="inline-form"><input value={recordTableDraft} onChange={(e) => setRecordTableDraft(e.target.value)} placeholder="Nome da tabela de recordes" /><button type="button" className="secondary" onClick={() => { if (recordTableDraft.trim()) { updateConfig("tabelasRecordes", [...config.tabelasRecordes, recordTableDraft.trim()]); setRecordTableDraft(""); } }}><Icon name="plus" size={15} /> Adicionar</button></div><div className="wizard-tags">{config.tabelasRecordes.map((table) => <span key={table}>{table}<button type="button" aria-label={`Remover ${table}`} onClick={() => updateConfig("tabelasRecordes", config.tabelasRecordes.filter((item) => item !== table))}>×</button></span>)}</div></div>
+                    <div className="field field-full"><label>Relatórios e documentos</label><div className="inline-form"><input value={documentDraft} onChange={(e) => setDocumentDraft(e.target.value)} placeholder="Ex.: Regulamento Geral.pdf" /><button type="button" className="secondary" onClick={() => { if (documentDraft.trim()) { updateConfig("documentos", [...config.documentos, documentDraft.trim()]); setDocumentDraft(""); } }}><Icon name="plus" size={15} /> Adicionar documento</button></div><div className="wizard-tags">{config.documentos.map((document) => <span key={document}>{document}<button type="button" aria-label={`Remover ${document}`} onClick={() => updateConfig("documentos", config.documentos.filter((item) => item !== document))}>×</button></span>)}</div></div>
+                    <div className="field"><label>Árbitro geral</label><input value={config.arbitroGeral} onChange={(e) => updateConfig("arbitroGeral", e.target.value)} /></div>
+                    <div className="field"><label>Escala de arbitragem</label><input value={config.escalaArbitragem} onChange={(e) => updateConfig("escalaArbitragem", e.target.value)} placeholder="Nome ou referência da escala" /></div>
+                  </div>
+                </section>}
+              </div>
+              <div className="dialog-actions wizard-actions">
+                <button type="button" className="secondary" onClick={() => setDraft(null)}>Cancelar</button>
+                {activeStep > 0 && <button type="button" className="secondary" onClick={() => setActiveStep((step) => step - 1)}>Voltar</button>}
+                {activeStep < COMPETITION_STEPS.length - 1 ? <button type="button" className="primary" onClick={() => setActiveStep((step) => Math.min(COMPETITION_STEPS.length - 1, step + 1))}>Continuar <Icon name="arrow-right" size={15} /></button> : <button type="submit" className="primary">Salvar competição</button>}
+              </div>
+            </form>
+          </div>
         </Modal>
       )}
     </div>
@@ -954,6 +1317,9 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
     equipeId: string;
     clubeId: string;
     categoriaId: string;
+    provaId: string;
+    etapaId: string;
+    tempoEntrada: string;
     lote: string;
     valor: number;
     formaPagamento: "Pix" | "Cartão" | "Boleto" | "Transferência";
@@ -975,6 +1341,9 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
       equipeId: "",
       clubeId: "",
       categoriaId: "",
+      provaId: "",
+      etapaId: ev?.configuracaoCompeticao?.etapas?.[0]?.id || "",
+      tempoEntrada: "",
       lote: ev?.loteAtual || "1º Lote",
       valor: tipo === "Equipe" ? ev?.valorEquipe || 0 : ev?.valorInscricao || 0,
       formaPagamento: "Pix",
@@ -995,6 +1364,24 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
       notify("Selecione uma equipe para a inscrição por equipe.");
       return;
     }
+    if (db.provas.some((prova) => prova.modalidadeId === ev.modalidadeId) && !draft.provaId) {
+      notify("Selecione a prova disputada nesta modalidade.");
+      return;
+    }
+    if (draft.tipo === "Individual" && draft.categoriaId) {
+      const category = db.categorias.find((item) => item.id === draft.categoriaId);
+      const athlete = db.atletas.find((item) => item.id === draft.atletaId);
+      if (category && athlete?.nascimento) {
+        const birth = new Date(`${athlete.nascimento}T00:00:00`);
+        const eventDate = new Date(`${ev.data}T00:00:00`);
+        let age = eventDate.getFullYear() - birth.getFullYear();
+        if (eventDate.getMonth() < birth.getMonth() || (eventDate.getMonth() === birth.getMonth() && eventDate.getDate() < birth.getDate())) age -= 1;
+        if ((category.idadeMin >= 0 && age < category.idadeMin) || (category.idadeMax >= 0 && age > category.idadeMax)) {
+          notify(`O atleta tem ${age} anos e não atende à categoria ${category.nome}.`);
+          return;
+        }
+      }
+    }
 
     const dup = db.inscricoes.some(
       (i) =>
@@ -1002,10 +1389,11 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
         i.situacao !== "Cancelada" &&
         i.situacao !== "Reembolsada" &&
         ((draft.tipo === "Individual" && i.atletaId === draft.atletaId) ||
-          (draft.tipo === "Equipe" && i.equipeId === draft.equipeId))
+          (draft.tipo === "Equipe" && i.equipeId === draft.equipeId)) &&
+        (!draft.provaId || i.provaId === draft.provaId)
     );
     if (dup) {
-      notify("Este participante já possui inscrição ativa neste evento.");
+      notify("Este participante já possui inscrição ativa nesta prova do evento.");
       return;
     }
 
@@ -1030,6 +1418,10 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
       equipeId: draft.tipo === "Equipe" ? draft.equipeId : undefined,
       clubeId: clubId || undefined,
       categoriaId: draft.categoriaId || undefined,
+      provaId: draft.provaId || undefined,
+      etapaId: draft.etapaId || undefined,
+      tempoEntrada: draft.tempoEntrada || undefined,
+      statusBalizamento: "Pendente",
       lote: draft.lote,
       valor: draft.valor,
       dataInscricao: todayIso(),
@@ -1078,6 +1470,20 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
     );
   }
 
+  function balizeQuick(ins: Inscricao) {
+    setDb((prev) => {
+      const confirmed = prev.inscricoes.filter((item) => item.eventoId === ins.eventoId && item.provaId === ins.provaId && item.statusBalizamento === "Confirmada");
+      const serie = Math.floor(confirmed.length / 8) + 1;
+      const raia = (confirmed.length % 8) + 1;
+      return {
+        ...prev,
+        inscricoes: prev.inscricoes.map((item) => item.id === ins.id ? { ...item, raia, serie, statusBalizamento: "Confirmada" } : item),
+        historico: addAudit(prev, { usuario: actorName, entidadeId: ins.entidadeId, modulo: "Inscrições", acao: "Edição", resumo: `Inscrição ${ins.codigo} balizada na série ${serie}, raia ${raia}.` }),
+      };
+    });
+    notify("Balizamento confirmado.");
+  }
+
   function confirmPaymentQuick(ins: Inscricao) {
     setDb((prev) => ({
       ...prev,
@@ -1109,6 +1515,7 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
           <p>Inscrições individuais e por equipe com geração automática de cobrança em Gestão financeira.</p>
         </div>
         <div className="row-actions">
+          <button type="button" className="secondary" onClick={() => printTableReport("Relação de Inscritos / Startlist", selectedEntity ? getEntityName(db, selectedEntity) : "Visão global", ["Código", "Participante", "Evento", "Clube", "Categoria", "Prova", "Série", "Raia", "Tempo entrada", "Status"], list.map((item) => { const who = item.tipo === "Equipe" ? getTeamName(db, item.equipeId) : getAthleteName(db, item.atletaId); return [item.codigo, who, getEventName(db, item.eventoId), getClubName(db, item.clubeId), getCategoryName(db, item.categoriaId), db.provas.find((prova) => prova.id === item.provaId)?.nome || item.prova || "—", item.serie || "—", item.raia || "—", item.tempoEntrada || "—", item.statusBalizamento || "Pendente"]; }))}><Icon name="download" size={16} /> Imprimir inscritos</button>
           <button type="button" className="secondary" onClick={() => openNew("Equipe")}>
             <Icon name="team" size={16} /> Inscrever equipe
           </button>
@@ -1146,12 +1553,18 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
                       <span><em>Evento:</em> {getEventName(db, i.eventoId)}</span>
                       <span><em>Clube:</em> {getClubName(db, i.clubeId)}</span>
                       <span><em>Categoria:</em> {getCategoryName(db, i.categoriaId)}</span>
+                      {i.provaId && <span><em>Prova:</em> {db.provas.find((prova) => prova.id === i.provaId)?.nome || i.prova}</span>}
+                      {i.tempoEntrada && <span><em>Tempo entrada:</em> {i.tempoEntrada}</span>}
+                      {i.serie && i.raia && <span><em>Balizamento:</em> Série {i.serie} · Raia {i.raia}</span>}
                       <span><em>Valor:</em> {money(i.valor)}</span>
                       <span><em>Financeiro:</em> {linked ? linked.situacao : "Isenta"}</span>
                     </div>
                   </div>
                   <Badge label={i.situacao} tone={statusTone(i.situacao)} />
                   <div className="row-actions">
+                    {i.statusBalizamento !== "Confirmada" && i.statusBalizamento !== "Cortada" && (
+                      <button type="button" className="secondary sm" onClick={() => balizeQuick(i)}>Balizar</button>
+                    )}
                     {i.situacao === "Pendente" && (
                       <button type="button" className="primary sm" onClick={() => confirmPaymentQuick(i)}>
                         Confirmar pago
@@ -1199,6 +1612,8 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
                       ...draft,
                       eventoId: e.target.value,
                       lote: ev?.loteAtual || "1º Lote",
+                      etapaId: ev?.configuracaoCompeticao?.etapas?.[0]?.id || "",
+                      provaId: "",
                       valor: draft.tipo === "Equipe" ? ev?.valorEquipe || 0 : ev?.valorInscricao || 0,
                     });
                   }}
@@ -1239,6 +1654,15 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
                     .map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
                 </select>
               </div>
+              <div className="field">
+                <label>Etapa da competição</label>
+                <select value={draft.etapaId} onChange={(e) => setDraft({ ...draft, etapaId: e.target.value })}><option value="">Selecione...</option>{selEvent?.configuracaoCompeticao?.etapas?.map((stage) => <option key={stage.id} value={stage.id}>{stage.nome} · {stage.data}</option>)}</select>
+              </div>
+              <div className="field">
+                <label>Prova</label>
+                <select value={draft.provaId} onChange={(e) => setDraft({ ...draft, provaId: e.target.value })}><option value="">Selecione uma prova</option>{db.provas.filter((prova) => !selEvent || prova.modalidadeId === selEvent.modalidadeId).map((prova) => <option key={prova.id} value={prova.id}>{prova.codigo} · {prova.nome}</option>)}</select>
+              </div>
+              {draft.tipo === "Individual" && <div className="field"><label>Tempo de entrada</label><input placeholder="Ex.: 01:02.34" value={draft.tempoEntrada} onChange={(e) => setDraft({ ...draft, tempoEntrada: e.target.value })} /></div>}
               <div className="field">
                 <label>Forma de pagamento</label>
                 <select value={draft.formaPagamento} onChange={(e) => setDraft({ ...draft, formaPagamento: e.target.value as "Pix" | "Cartão" | "Boleto" | "Transferência" })}>
@@ -1284,9 +1708,25 @@ export function ResultadosView({ db, selectedEntity, actorName, setDb, notify }:
     if (!draft || !draft.eventoId) return;
     const ev = db.eventos.find((x) => x.id === draft.eventoId);
     if (!ev) return;
+    const index = ev.configuracaoCompeticao?.indicesAquaticos?.find((item) => item.provaId === draft.provaId);
+    let pontuacaoIndexada: number | undefined;
+    if (index?.tempoBase && draft.marca && draft.marca !== "DQ") {
+      const parseTime = (value: string) => {
+        const parts = value.split(":").map((part) => Number(part));
+        if (parts.some((part) => Number.isNaN(part))) return 0;
+        if (parts.length === 3) return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 100;
+        if (parts.length === 2) return (parts[0] * 60 + parts[1]) * 100;
+        return parts[0] * 100;
+      };
+      const base = parseTime(index.tempoBase);
+      const mark = parseTime(draft.marca);
+      if (base > 0 && mark > 0) pontuacaoIndexada = Math.round(index.pontosBase * Math.pow(base / mark, 3));
+    }
     const item: Resultado = {
       ...draft,
       entidadeId: ev.entidadeId,
+      pontuacaoIndexada,
+      indiceSistema: index?.sistema,
       modalidadeId: ev.modalidadeId,
       atualizadoEm: new Date().toISOString(),
     };
@@ -1330,6 +1770,11 @@ export function ResultadosView({ db, selectedEntity, actorName, setDb, notify }:
           <h1>Resultados</h1>
           <p>Resultados publicados alimentam automaticamente rankings gerais e pontuação acumulada dos circuitos.</p>
         </div>
+        <div className="row-actions"><button
+          type="button"
+          className="secondary"
+          onClick={() => printTableReport("Relatório de Resultados e Arbitragem", selectedEntity ? getEntityName(db, selectedEntity) : "Visão global", ["Pos.", "Participante", "Evento", "Prova", "Série", "Raia", "Marca", "Categoria", "Clube", "Situação", "Motivo DQ"], list.map((result) => { const who = result.tipoParticipacao === "Equipe" ? getTeamName(db, result.equipeId) : getAthleteName(db, result.atletaId); return [result.desqualificado ? "DQ" : result.posicao, who, getEventName(db, result.eventoId), db.provas.find((prova) => prova.id === result.provaId)?.nome || "—", result.serie || "—", result.raia || "—", result.marca, getCategoryName(db, result.categoriaId), getClubName(db, result.clubeId), result.situacao, result.motivoDesqualificacao || "—"]; }))}
+        ><Icon name="download" size={16} /> Imprimir resultados</button>
         <button
           type="button"
           className="primary"
@@ -1345,6 +1790,9 @@ export function ResultadosView({ db, selectedEntity, actorName, setDb, notify }:
               clubeId: db.clubes[0]?.id || "",
               posicao: 1,
               marca: "",
+              serie: 1,
+              raia: 1,
+              desqualificado: false,
               situacao: "Rascunho",
               atualizadoEm: new Date().toISOString(),
             });
@@ -1352,6 +1800,7 @@ export function ResultadosView({ db, selectedEntity, actorName, setDb, notify }:
         >
           <Icon name="plus" size={16} /> Lançar resultado
         </button>
+        </div>
       </div>
 
       <section className="list-panel">
@@ -1448,6 +1897,22 @@ export function ResultadosView({ db, selectedEntity, actorName, setDb, notify }:
                 </select>
               </div>
               <div className="field">
+                <label>Etapa</label>
+                <select value={draft.etapaId || ""} onChange={(e) => setDraft({ ...draft, etapaId: e.target.value || undefined })}><option value="">Sem etapa específica</option>{db.etapasCircuito.filter((stage) => db.eventos.find((ev) => ev.id === stage.eventoId)?.id === draft.eventoId).map((stage) => <option key={stage.id} value={stage.id}>{stage.nome}</option>)}</select>
+              </div>
+              <div className="field">
+                <label>Prova</label>
+                <select value={draft.provaId || ""} onChange={(e) => setDraft({ ...draft, provaId: e.target.value || undefined })}><option value="">Selecione...</option>{db.provas.filter((prova) => !draft.eventoId || prova.modalidadeId === db.eventos.find((ev) => ev.id === draft.eventoId)?.modalidadeId).map((prova) => <option key={prova.id} value={prova.id}>{prova.nome}</option>)}</select>
+              </div>
+              <div className="field">
+                <label>Série</label>
+                <input type="number" min={1} value={draft.serie || 1} onChange={(e) => setDraft({ ...draft, serie: Number(e.target.value) })} />
+              </div>
+              <div className="field">
+                <label>Raia</label>
+                <input type="number" min={1} max={20} value={draft.raia || 1} onChange={(e) => setDraft({ ...draft, raia: Number(e.target.value) })} />
+              </div>
+              <div className="field">
                 <label>Categoria</label>
                 <select value={draft.categoriaId || ""} onChange={(e) => setDraft({ ...draft, categoriaId: e.target.value })}>
                   <option value="">Geral</option>
@@ -1462,6 +1927,12 @@ export function ResultadosView({ db, selectedEntity, actorName, setDb, notify }:
                 <label>Marca / Tempo / Pontos *</label>
                 <input required placeholder="Ex: 00:32:18" value={draft.marca} onChange={(e) => setDraft({ ...draft, marca: e.target.value })} />
               </div>
+              <div className="field"><label>Tempo de reação</label><input placeholder="Ex.: 0.68" value={draft.tempoReacao || ""} onChange={(e) => setDraft({ ...draft, tempoReacao: e.target.value })} /></div>
+              <div className="field field-full"><label className="checkbox-line"><input type="checkbox" checked={draft.desqualificado || false} onChange={(e) => setDraft({ ...draft, desqualificado: e.target.checked, marca: e.target.checked ? "DQ" : draft.marca === "DQ" ? "" : draft.marca })} /><span>Desqualificado (DQ)</span></label></div>
+              {draft.desqualificado && <div className="field field-full"><label>Motivo da desqualificação</label><input value={draft.motivoDesqualificacao || ""} onChange={(e) => setDraft({ ...draft, motivoDesqualificacao: e.target.value })} placeholder="Ex.: saída antecipada, falsa largada" /></div>}
+              <div className="field"><label>Tempo de reação</label><input placeholder="Ex.: 0.68" value={draft.tempoReacao || ""} onChange={(e) => setDraft({ ...draft, tempoReacao: e.target.value })} /></div>
+              <div className="field field-full"><label className="checkbox-line"><input type="checkbox" checked={draft.desqualificado || false} onChange={(e) => setDraft({ ...draft, desqualificado: e.target.checked, marca: e.target.checked ? "DQ" : draft.marca === "DQ" ? "" : draft.marca })} /><span>Desqualificado (DQ)</span></label></div>
+              {draft.desqualificado && <div className="field field-full"><label>Motivo da desqualificação</label><input value={draft.motivoDesqualificacao || ""} onChange={(e) => setDraft({ ...draft, motivoDesqualificacao: e.target.value })} placeholder="Ex.: saída antecipada, falsa largada" /></div>}
               <div className="field field-full">
                 <label className="checkbox-line">
                   <input type="checkbox" checked={Boolean(draft.recorde)} onChange={(e) => setDraft({ ...draft, recorde: e.target.checked })} />
@@ -1680,14 +2151,17 @@ export function CircuitosView({ db, selectedEntity, actorName, setDb, notify }: 
   const circuits = db.circuitos.filter((c) => !selectedEntity || c.entidadeId === selectedEntity);
   const [selectedId, setSelectedId] = useState<string>(circuits[0]?.id || "");
   const [standingMode, setStandingMode] = useState<"Individual" | "Por clube">("Individual");
+  const [activeFrameId, setActiveFrameId] = useState("");
   const [draft, setDraft] = useState<Circuito | null>(null);
   const [stageDraft, setStageDraft] = useState<EtapaCircuito | null>(null);
+  const [frameDraft, setFrameDraft] = useState<CircuitFrame | null>(null);
 
   const activeCircuit = circuits.find((c) => c.id === selectedId) || circuits[0] || null;
   const stages = activeCircuit
     ? db.etapasCircuito.filter((e) => e.circuitoId === activeCircuit.id).sort((a, b) => a.ordem - b.ordem)
     : [];
-  const standings = activeCircuit ? computeCircuitStandings(db, activeCircuit, standingMode) : [];
+  const activeFrame = activeCircuit?.quadros?.find((frame) => frame.id === activeFrameId) || undefined;
+  const standings = activeCircuit ? computeCircuitStandings(db, activeCircuit, standingMode, activeFrame) : [];
 
   function saveCircuit(e: FormEvent) {
     e.preventDefault();
@@ -1708,6 +2182,59 @@ export function CircuitosView({ db, selectedEntity, actorName, setDb, notify }: 
     setSelectedId(draft.id);
     setDraft(null);
     notify("Circuito salvo com sucesso.");
+  }
+
+  function addFrame() {
+    if (!activeCircuit) return;
+    const frame: CircuitFrame = {
+      id: uid("qdr"), nome: "", naipe: "Todos", melhoresEtapas: 0, minimoEtapas: 0,
+      provasIndividuais: true, revezamentos: true, tabelasPorEtapa: stages.map((stage) => ({
+        etapaId: stage.id, tabelaId: "", tabelaNome: "",
+      })), criterioClubes: [], criterioAtletas: [],
+    };
+    setFrameDraft(frame);
+  }
+
+  function saveFrame(e: FormEvent) {
+    e.preventDefault();
+    if (!activeCircuit || !frameDraft || !frameDraft.nome.trim()) {
+      notify("Informe o nome do quadro.");
+      return;
+    }
+    setDb((prev) => ({
+      ...prev,
+      circuitos: prev.circuitos.map((circuit) => circuit.id === activeCircuit.id
+        ? { ...circuit, quadros: [...(circuit.quadros || []).filter((frame) => frame.id !== frameDraft.id), frameDraft] }
+        : circuit),
+      historico: addAudit(prev, {
+        usuario: actorName,
+        entidadeId: activeCircuit.entidadeId,
+        modulo: "Circuitos e Temporadas",
+        acao: "Edição",
+        resumo: `Quadro ${frameDraft.nome} atualizado no circuito ${activeCircuit.nome}.`,
+      }),
+    }));
+    setFrameDraft(null);
+    notify("Quadro salvo com sucesso.");
+  }
+
+  function removeFrame(frame: CircuitFrame) {
+    if (!activeCircuit || !window.confirm(`Excluir quadro "${frame.nome}"?`)) return;
+    setDb((prev) => ({
+      ...prev,
+      circuitos: prev.circuitos.map((circuit) => circuit.id === activeCircuit.id
+        ? { ...circuit, quadros: (circuit.quadros || []).filter((item) => item.id !== frame.id) }
+        : circuit),
+      historico: addAudit(prev, {
+        usuario: actorName,
+        entidadeId: activeCircuit.entidadeId,
+        modulo: "Circuitos e Temporadas",
+        acao: "Exclusão",
+        resumo: `Quadro ${frame.nome} excluído do circuito ${activeCircuit.nome}.`,
+      }),
+    }));
+    setFrameDraft(null);
+    notify("Quadro excluído.");
   }
 
   function saveStage(e: FormEvent) {
@@ -1752,6 +2279,12 @@ export function CircuitosView({ db, selectedEntity, actorName, setDb, notify }: 
               tabelaPontos: "25, 18, 15, 12, 10, 8, 6, 4, 2, 1",
               descartes: 0,
               criterioDesempate: "Maior número de vitórias, depois pódios",
+              observacoes: "",
+              melhoresEtapas: 0,
+              minimoEtapas: 0,
+              bonusTodasEtapas: 0,
+              rankingAtletas: false,
+              quadros: [],
               situacao: "Ativo",
             });
           }}
@@ -1784,11 +2317,12 @@ export function CircuitosView({ db, selectedEntity, actorName, setDb, notify }: 
                     <h2>{activeCircuit.nome}</h2>
                     <p className="muted">
                       {getEntityName(db, activeCircuit.entidadeId)} · {getSportName(db, activeCircuit.modalidadeId)} ·{" "}
-                      Pontos: {activeCircuit.tabelaPontos} · Descartes: {activeCircuit.descartes}
+                      Pontos: {activeCircuit.tabelaPontos} · Melhores etapas: {activeCircuit.melhoresEtapas || "Todas"} · Mínimo: {activeCircuit.minimoEtapas || "Sem mínimo"}{activeCircuit.bonusTodasEtapas ? ` · Bônus completo: ${activeCircuit.bonusTodasEtapas}` : ""}
                     </p>
                   </div>
                   <div className="row-actions">
                     <Badge label={activeCircuit.situacao} tone={statusTone(activeCircuit.situacao)} />
+                    <button type="button" className="secondary sm" onClick={() => printTableReport(`Circuito ${activeCircuit.nome}`, `${activeCircuit.temporada} · ${getEntityName(db, activeCircuit.entidadeId)} · ${getSportName(db, activeCircuit.modalidadeId)}`, ["Pos.", "Atleta / Equipe", "Etapas pontuadas", "Vitórias", "Pódios", "Descarte", "Total"], standings.map((row, index) => [index + 1, row.nome, row.etapasDisputadas, row.vitorias, row.podios, row.descarteValor, `${row.total} pts`]))}><Icon name="download" size={14} /> Relatório esportivo</button>
                     <button
                       type="button"
                       className="secondary sm"
@@ -1833,9 +2367,35 @@ export function CircuitosView({ db, selectedEntity, actorName, setDb, notify }: 
                 </div>
               </section>
 
+              <section className="panel circuit-frames-panel">
+                <div className="panel-head">
+                  <div>
+                    <div className="eyebrow blue">CLASSIFICAÇÕES DO CIRCUITO</div>
+                    <h2>Quadros</h2>
+                    <p className="muted">Cada quadro combina naipe, provas, regras próprias e uma tabela de pontuação por etapa.</p>
+                  </div>
+                  <button type="button" className="primary sm" onClick={addFrame}><Icon name="plus" size={14} /> Novo quadro</button>
+                </div>
+                {(activeCircuit.quadros || []).length ? (
+                  <div className="modern-grid cols-3-cards">
+                    {(activeCircuit.quadros || []).map((frame) => (
+                      <article className="modern-card" key={frame.id}>
+                        <div className="modern-card-body">
+                          <div className="mc-head"><div className="avatar-circle" style={{ background: "#edf4ff", color: "#005be8" }}><Icon name="trophy" size={16} /></div><div className="mc-title"><strong>{frame.nome}</strong><span className="muted-sm">Naipe: {frame.naipe}</span></div></div>
+                          <div className="chip-row"><Badge label={frame.provasIndividuais ? "Individuais" : "Sem individuais"} tone="blue" /><Badge label={frame.revezamentos ? "Revezamentos" : "Sem revezamentos"} tone="gray" /><Badge label={`${frame.tabelasPorEtapa.length} etapas`} tone="green" /></div>
+                          <div className="mc-foot"><span className="muted-sm">Melhores: {frame.melhoresEtapas || "Todas"} · Mínimo: {frame.minimoEtapas || 0}</span><button type="button" className="icon-btn" onClick={() => setFrameDraft({ ...frame, tabelasPorEtapa: stages.map((stage) => frame.tabelasPorEtapa.find((item) => item.etapaId === stage.id) || { etapaId: stage.id, tabelaId: "", tabelaNome: "" }) })} aria-label="Editar quadro"><Icon name="edit" size={15} /></button></div>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                ) : <EmptyState icon="trophy" title="Nenhum quadro cadastrado" description="Crie um quadro para separar classificações por naipe e tipo de prova." />}
+              </section>
+
               <section className="list-panel table-wrap">
+                {(activeCircuit.quadros || []).length > 0 && <div className="tabs" style={{ marginBottom: 12 }}><button type="button" className={!activeFrameId ? "tab active" : "tab"} onClick={() => setActiveFrameId("")}>Geral</button>{(activeCircuit.quadros || []).map((frame) => <button type="button" key={frame.id} className={activeFrameId === frame.id ? "tab active" : "tab"} onClick={() => setActiveFrameId(frame.id)}>{frame.nome}</button>)}</div>}
                 <div className="list-toolbar">
                   <strong>Classificação acumulada</strong>
+                  {activeCircuit.rankingAtletas && <span className="inline-info">Ranking de atletas ativo: soma por atleta na sua classe.</span>}
                   <div className="tabs" style={{ margin: 0 }}>
                     <button
                       type="button"
@@ -1901,7 +2461,7 @@ export function CircuitosView({ db, selectedEntity, actorName, setDb, notify }: 
       )}
 
       {draft && (
-        <Modal eyebrow="Circuitos e Temporadas" title="Configuração do circuito" onClose={() => setDraft(null)}>
+        <Modal eyebrow="Circuitos e Temporadas" title="Novo circuito" wide onClose={() => setDraft(null)}>
           <form onSubmit={saveCircuit}>
             <div className="fields-grid">
               <div className="field field-full">
@@ -1924,6 +2484,29 @@ export function CircuitosView({ db, selectedEntity, actorName, setDb, notify }: 
                 <label>Temporada *</label>
                 <input required placeholder="2027" value={draft.temporada} onChange={(e) => setDraft({ ...draft, temporada: e.target.value })} />
               </div>
+              <div className="field field-full">
+                <label>Observações</label>
+                <textarea rows={3} value={draft.observacoes || ""} onChange={(e) => setDraft({ ...draft, observacoes: e.target.value })} placeholder="Regras gerais, critérios especiais ou notas da temporada" />
+              </div>
+              <div className="field field-full">
+                <h3>Regras da classificação</h3>
+              </div>
+              <div className="field">
+                <label>Melhores etapas</label>
+                <input type="number" min={0} value={draft.melhoresEtapas || 0} onChange={(e) => setDraft({ ...draft, melhoresEtapas: Number(e.target.value) })} />
+                <small>Em branco ou 0, todas as etapas contam.</small>
+              </div>
+              <div className="field">
+                <label>Mínimo de etapas</label>
+                <input type="number" min={0} value={draft.minimoEtapas || 0} onChange={(e) => setDraft({ ...draft, minimoEtapas: Number(e.target.value) })} />
+                <small>0 = sem mínimo.</small>
+              </div>
+              <div className="field">
+                <label>Bônus por todas as etapas</label>
+                <input type="number" min={0} step="0.01" value={draft.bonusTodasEtapas || 0} onChange={(e) => setDraft({ ...draft, bonusTodasEtapas: Number(e.target.value) })} />
+                <small>Somado uma vez a quem pontuou em todas as etapas.</small>
+              </div>
+              <div className="field"><label className="checkbox-line"><input type="checkbox" checked={draft.rankingAtletas || false} onChange={(e) => setDraft({ ...draft, rankingAtletas: e.target.checked })} /><span>Ranking de atletas</span></label><small>Mostra, além do quadro por clube, a soma de pontos de cada atleta na sua classe.</small></div>
               <div className="field">
                 <label>Descartes permitidos</label>
                 <input type="number" min={0} value={draft.descartes} onChange={(e) => setDraft({ ...draft, descartes: Number(e.target.value) })} />
@@ -1939,8 +2522,44 @@ export function CircuitosView({ db, selectedEntity, actorName, setDb, notify }: 
             </div>
             <div className="dialog-actions">
               <button type="button" className="secondary" onClick={() => setDraft(null)}>Cancelar</button>
-              <button type="submit" className="primary">Salvar circuito</button>
+              <button type="submit" className="primary">Criar</button>
             </div>
+          </form>
+        </Modal>
+      )}
+
+      {frameDraft && activeCircuit && (
+        <Modal eyebrow="Quadros do circuito" title={activeCircuit.quadros?.some((frame) => frame.id === frameDraft.id) ? "Editar quadro" : "Novo quadro"} wide onClose={() => setFrameDraft(null)}>
+          <form onSubmit={saveFrame}>
+            <div className="fields-grid">
+              <div className="field field-full"><label>Nome do quadro *</label><input required value={frameDraft.nome} onChange={(e) => setFrameDraft({ ...frameDraft, nome: e.target.value })} placeholder="Ex.: Geral Masculino" /></div>
+              <div className="field"><label>Naipe das provas</label><select value={frameDraft.naipe} onChange={(e) => setFrameDraft({ ...frameDraft, naipe: e.target.value as CircuitFrameGender })}>{["Todos", "Masculino", "Feminino", "Misto"].map((gender) => <option key={gender}>{gender}</option>)}</select></div>
+              <div className="field"><label>Melhores etapas (só neste quadro)</label><input type="number" min={0} value={frameDraft.melhoresEtapas || 0} onChange={(e) => setFrameDraft({ ...frameDraft, melhoresEtapas: Number(e.target.value) })} /><small>0 considera todas as etapas.</small></div>
+              <div className="field"><label>Mínimo de etapas (só neste quadro)</label><input type="number" min={0} value={frameDraft.minimoEtapas || 0} onChange={(e) => setFrameDraft({ ...frameDraft, minimoEtapas: Number(e.target.value) })} /><small>0 não exige mínimo.</small></div>
+              <div className="field"><label className="checkbox-line"><input type="checkbox" checked={frameDraft.provasIndividuais} onChange={(e) => setFrameDraft({ ...frameDraft, provasIndividuais: e.target.checked })} /><span>Provas individuais</span></label></div>
+              <div className="field"><label className="checkbox-line"><input type="checkbox" checked={frameDraft.revezamentos} onChange={(e) => setFrameDraft({ ...frameDraft, revezamentos: e.target.checked })} /><span>Revezamentos</span></label></div>
+              <div className="field field-full"><h3>Tabelas por etapa</h3><p className="muted-sm">Escolha, etapa a etapa, qual tabela de pontuação forma este quadro.</p></div>
+              {stages.map((stage, index) => {
+                const event = db.eventos.find((item) => item.id === stage.eventoId);
+                const tableNames = event?.configuracaoCompeticao?.tabelasRecordes?.length
+                  ? event.configuracaoCompeticao.tabelasRecordes
+                  : ["Tabela Não-Federados", "Tabela Infantil/Sênior", "Tabela Mirim/Petiz"];
+                const selected = frameDraft.tabelasPorEtapa.find((item) => item.etapaId === stage.id);
+                return <div className="field field-full circuit-frame-table-row" key={stage.id}><label>{index + 1}ª · {getEventName(db, stage.eventoId)}</label><select value={selected?.tabelaId || ""} onChange={(e) => {
+                  const tabelaNome = e.target.value;
+                  setFrameDraft({
+                    ...frameDraft,
+                    tabelasPorEtapa: frameDraft.tabelasPorEtapa.map((item) => item.etapaId === stage.id
+                      ? { ...item, tabelaId: e.target.value, tabelaNome }
+                      : item),
+                  });
+                }}><option value="">Selecione uma tabela</option>{tableNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></div>;
+              })}
+              <div className="field field-full"><h3>Critérios de desempate</h3><p className="muted-sm">Aplicados em ordem quando dois participantes empatam em pontos.</p></div>
+              <div className="field field-full"><label>Quadro de clubes</label><select multiple value={frameDraft.criterioClubes} onChange={(e) => setFrameDraft({ ...frameDraft, criterioClubes: Array.from(e.target.selectedOptions).map((option) => option.value as CircuitTieBreaker) })}>{(["Mais 1ºs lugares", "Mais 2ºs lugares", "Mais 3ºs lugares", "Mais atletas participantes", "Mais etapas pontuadas", "Maior pontuação numa etapa", "Mais pontos na última etapa"] as CircuitTieBreaker[]).map((item) => <option key={item} value={item}>{item}</option>)}</select></div>
+              <div className="field field-full"><label>Ranking de atletas</label><select multiple value={frameDraft.criterioAtletas} onChange={(e) => setFrameDraft({ ...frameDraft, criterioAtletas: Array.from(e.target.selectedOptions).map((option) => option.value as CircuitTieBreaker) })}>{(["Menor tempo na prova", "Maior pontuação AQUA", "Mais 1ºs lugares", "Mais 2ºs lugares", "Mais 3ºs lugares", "Mais etapas pontuadas", "Maior pontuação numa etapa", "Mais pontos na última etapa"] as CircuitTieBreaker[]).map((item) => <option key={item} value={item}>{item}</option>)}</select></div>
+            </div>
+            <div className="dialog-actions"><button type="button" className="secondary" onClick={() => setFrameDraft(null)}>Cancelar</button>{activeCircuit.quadros?.some((frame) => frame.id === frameDraft.id) && <button type="button" className="secondary danger" onClick={() => removeFrame(frameDraft)}>Excluir quadro</button>}<button type="submit" className="primary">Salvar</button></div>
           </form>
         </Modal>
       )}

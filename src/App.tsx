@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { HistoricoView, PerfisView, RelatoriosGerenciaisView } from "./components/AdminViews";
+import { HistoricoView, PerfisView, RelatoriosGerenciaisView, UsuariosView } from "./components/AdminViews";
 import { DashboardView } from "./components/DashboardView";
 import {
   FluxoCaixaView,
@@ -23,6 +23,7 @@ import {
   RankingsView,
   ResultadosView,
 } from "./components/SportsViews";
+import { CategoriasView, EquipesView } from "./components/SportsCatalogViews";
 import { getEntityName, getProfileName, todayIso } from "./domain";
 import { findNavInfo, navGroups } from "./navigation";
 import { demoDatabase, emptyDatabase, loadDatabase, saveDatabase } from "./storage";
@@ -51,7 +52,7 @@ export function App() {
   const [db, setDb] = useState<Database>(loadDatabase);
   const [session, setSession] = useState<AuthSession | null>(loadSession);
   const [route, setRoute] = useState<AppRoute>(() => initialRoute(Boolean(loadSession())));
-  const [page, setPage] = useState<PageId>("dashboard");
+  const [page, setPage] = useState<PageId>("circuitos");
   const [selectedEntity, setSelectedEntity] = useState<string>(() => loadSession()?.entidadeId || "");
   const [activeProfileId, setActiveProfileId] = useState<string>(() => loadSession()?.perfilId || "perfil-admin");
   const [openGroups, setOpenGroups] = useState<Record<NavGroupId, boolean>>({
@@ -136,6 +137,8 @@ export function App() {
           />
         );
       case "usuarios":
+        return <UsuariosView {...shared} />;
+        /* Legacy generic users view:
         return (
           <GenericCrudView
             {...shared}
@@ -177,6 +180,7 @@ export function App() {
             ]}
           />
         );
+        */
       case "perfis":
         return <PerfisView {...shared} />;
       case "historico":
@@ -206,115 +210,11 @@ export function App() {
       case "modalidades":
         return <ModalidadesView {...shared} />;
       case "categorias":
-        return (
-          <GenericCrudView
-            {...shared}
-            collection="categorias"
-            idPrefix="cat"
-            title="Categorias"
-            singular="categoria"
-            description="Divisões técnicas por modalidade, gênero, faixa etária e prova."
-            icon="tag"
-            titleKey="nome"
-            fields={[
-              { key: "nome", label: "Nome da categoria", required: true, placeholder: "Ex: Sub-20 Masculino" },
-              {
-                key: "modalidadeId",
-                label: "Modalidade",
-                type: "select",
-                required: true,
-                options: (d) => d.modalidades.map((m) => ({ id: m.id, label: m.nome })),
-                display: (v, _r, d) => d.modalidades.find((m) => m.id === String(v))?.nome || "—",
-              },
-              {
-                key: "genero",
-                label: "Gênero / Divisão",
-                type: "select",
-                defaultValue: "Aberto",
-                options: () => ["Masculino", "Feminino", "Misto", "Aberto"].map((s) => ({ id: s, label: s })),
-              },
-              { key: "idadeMin", label: "Idade mínima", type: "number" },
-              { key: "idadeMax", label: "Idade máxima", type: "number" },
-              { key: "prova", label: "Prova / Distância", placeholder: "Ex: 10 km, 100m Livre" },
-              { key: "regras", label: "Regras técnicas", type: "textarea", hideInList: true },
-              {
-                key: "situacao",
-                label: "Situação",
-                type: "select",
-                defaultValue: "Ativa",
-                options: () => ["Ativa", "Inativa"].map((s) => ({ id: s, label: s })),
-              },
-            ]}
-          />
-        );
+        return <CategoriasView {...shared} />;
       case "atletas":
         return <AtletasView {...shared} />;
       case "equipes":
-        return (
-          <GenericCrudView
-            {...shared}
-            collection="equipes"
-            idPrefix="eq"
-            entityKey="entidadeId"
-            title="Equipes"
-            singular="equipe"
-            description="Times e elencos organizados por clube, modalidade e categoria."
-            icon="team"
-            titleKey="nome"
-            fields={[
-              { key: "nome", label: "Nome da equipe", required: true },
-              {
-                key: "entidadeId",
-                label: "Entidade",
-                type: "select",
-                required: true,
-                options: (d) => d.entidades.map((e) => ({ id: e.id, label: e.nome })),
-                display: (v, _r, d) => getEntityName(d, String(v || "")),
-              },
-              {
-                key: "clubeId",
-                label: "Clube",
-                type: "select",
-                required: true,
-                options: (d) => d.clubes.map((c) => ({ id: c.id, label: c.nome })),
-                display: (v, _r, d) => d.clubes.find((c) => c.id === String(v))?.nome || "—",
-              },
-              {
-                key: "modalidadeId",
-                label: "Modalidade",
-                type: "select",
-                required: true,
-                options: (d) => d.modalidades.map((m) => ({ id: m.id, label: m.nome })),
-                display: (v, _r, d) => d.modalidades.find((m) => m.id === String(v))?.nome || "—",
-              },
-              {
-                key: "categoriaId",
-                label: "Categoria",
-                type: "select",
-                options: (d) => d.categorias.map((c) => ({ id: c.id, label: c.nome })),
-                display: (v, _r, d) => d.categorias.find((c) => c.id === String(v))?.nome || "Geral",
-              },
-              { key: "tecnico", label: "Técnico / Responsável" },
-              {
-                key: "atletaIds",
-                label: "Atletas integrantes",
-                type: "multi",
-                options: (d) => d.atletas.map((a) => ({ id: a.id, label: a.nome })),
-                display: (v, _r, d) =>
-                  Array.isArray(v) && v.length
-                    ? `${v.length} atleta(s): ${v.map((id) => d.atletas.find((a) => a.id === id)?.nome || id).join(", ")}`
-                    : "Sem atletas",
-              },
-              {
-                key: "situacao",
-                label: "Situação",
-                type: "select",
-                defaultValue: "Ativa",
-                options: () => ["Ativa", "Inativa"].map((s) => ({ id: s, label: s })),
-              },
-            ]}
-          />
-        );
+        return <EquipesView {...shared} />;
       case "eventos":
         return <EventosView {...shared} />;
       case "inscricoes":
@@ -603,7 +503,7 @@ export function App() {
     setActiveProfileId(nextSession.perfilId);
     setSelectedEntity(nextSession.entidadeId || "");
     setRoute("admin");
-    setPage("dashboard");
+    setPage("circuitos");
     setMessage(`Bem-vindo, ${nextSession.nome}!`);
   }
 
@@ -637,7 +537,7 @@ export function App() {
   return (
     <div className="app">
       <aside className={menuOpen ? "sidebar open" : "sidebar"}>
-        <button type="button" className="brand" onClick={() => navigate("dashboard")} aria-label="Sportfit, início">
+        <button type="button" className="brand" onClick={() => navigate("circuitos")} aria-label="Sportfit, circuitos">
           <img src="/sportfit-symbol.png" alt="" />
           <span>
             <strong>

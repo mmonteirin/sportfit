@@ -2,6 +2,63 @@ import type { Database } from "./types";
 
 const STORAGE_KEY = "sportfit-workspace-v2";
 const LEGACY_KEY = "sportfit-workspace-v1";
+const AQUATIC_MODALITIES_KEY = "sportfit-aquatic-modalities-v1";
+const DEFAULT_PROVAS: Database["provas"] = [
+  { id: "prv-nat-50l", codigo: "50L", nome: "50m Livre", modalidadeId: "mod-natacao", unidadeDistancia: "Metros", distancia: 50, tipo: "Individual", integrantes: 1, estilo: "Livre", escopo: "Global", situacao: "Ativa" },
+  { id: "prv-nat-100l", codigo: "100L", nome: "100m Livre", modalidadeId: "mod-natacao", unidadeDistancia: "Metros", distancia: 100, tipo: "Individual", integrantes: 1, estilo: "Livre", escopo: "Global", situacao: "Ativa" },
+  { id: "prv-nat-r50l", codigo: "R50L", nome: "4x50m Livre", modalidadeId: "mod-natacao", unidadeDistancia: "Metros", distancia: 200, tipo: "Equipe", integrantes: 4, estilo: "Livre", escopo: "Global", situacao: "Ativa" },
+  { id: "prv-cor-5", codigo: "5KM", nome: "5 km", modalidadeId: "mod-corrida", unidadeDistancia: "Metros", distancia: 5000, tipo: "Individual", integrantes: 1, estilo: "Livre", escopo: "Global", situacao: "Ativa" },
+  { id: "prv-cor-10", codigo: "10KM", nome: "10 km", modalidadeId: "mod-corrida", unidadeDistancia: "Metros", distancia: 10000, tipo: "Individual", integrantes: 1, estilo: "Livre", escopo: "Global", situacao: "Ativa" },
+];
+
+function normalizeCategory(category: Database["categorias"][number]): Database["categorias"][number] {
+  const legacy = category as Database["categorias"][number] & { provaId?: string; prova?: string };
+  return {
+    ...category,
+    codigo: legacy.codigo || category.nome.slice(0, 8).toUpperCase(),
+    idadeMin: typeof category.idadeMin === "number" ? category.idadeMin : -1,
+    idadeMax: typeof category.idadeMax === "number" ? category.idadeMax : -1,
+    tipoFaixa: legacy.tipoFaixa || "Global",
+    escopo: legacy.escopo || "Global",
+    genero: legacy.genero || "Mixed",
+    nacao: legacy.nacao || (legacy.escopo === "BRA" ? "BRA" : legacy.escopo === "CAN" ? "CAN" : legacy.escopo === "FRA" ? "FRA" : legacy.escopo === "USA" ? "USA" : ""),
+    listaClasses: legacy.listaClasses || [],
+    somaIdades: typeof legacy.somaIdades === "boolean" ? legacy.somaIdades : false,
+  };
+}
+
+function normalizeProva(prova: Database["provas"][number]): Database["provas"][number] {
+  const legacy = prova as Database["provas"][number] & {
+    genero?: string;
+    unidade?: string;
+    distancia?: number | string;
+  };
+  const rawDistance = typeof legacy.distancia === "number" ? legacy.distancia : Number(String(legacy.distancia || "50").replace(/[^0-9]/g, ""));
+  const equipeMatch = legacy.nome.match(/(\d+)x(\d+)/i);
+  const integrantes = equipeMatch ? Number(equipeMatch[1]) : 1;
+  const lowerName = legacy.nome.toLocaleLowerCase("pt-BR");
+  const estilo = lowerName.includes("borboleta") || lowerName.includes("fly") ? "Borboleta"
+    : lowerName.includes("costas") || lowerName.includes("back") ? "Costas"
+    : lowerName.includes("peito") || lowerName.includes("breast") ? "Peito"
+    : lowerName.includes("medley") ? "Medley" : "Livre";
+  return {
+    ...prova,
+    codigo: legacy.codigo || legacy.nome.slice(0, 8).toUpperCase(),
+    unidadeDistancia: legacy.unidadeDistancia || "Metros",
+    distancia: typeof legacy.distancia === "number" ? legacy.distancia : Math.max(rawDistance || 50, 1),
+    tipo: legacy.tipo || (integrantes > 1 ? "Equipe" : "Individual"),
+    integrantes: legacy.integrantes || integrantes,
+    estilo: legacy.estilo || estilo,
+    escopo: legacy.escopo || "Global",
+  };
+}
+
+const AQUATIC_MODALITIES: Database["modalidades"] = [
+  { id: "mod-aguas-abertas", nome: "Águas Abertas", codigo: "OW", formato: "Misto", unidadeResultado: "Tempo", descricao: "Provas de natação em águas abertas.", aquatica: { unidadePadrao: "Metros", estilos: ["Livre"], permiteRevezamentos: false, permiteSomaIdades: false, permiteInscricaoParcial: true, temposAQUA: true, temposIPC: false, temposMASTER: true, regraDesqualificacao: "Aplicar regras de percurso, largada, check-in e zona de chegada." }, situacao: "Ativa" },
+  { id: "mod-nado-artistico", nome: "Nado Artístico", codigo: "AS", formato: "Equipe", unidadeResultado: "Pontos", descricao: "Rotinas técnicas e artísticas individuais e por equipe.", aquatica: { unidadePadrao: "Metros", estilos: ["Livre"], permiteRevezamentos: true, permiteSomaIdades: false, permiteInscricaoParcial: true, temposAQUA: true, temposIPC: false, temposMASTER: false, regraDesqualificacao: "Aplicar regras de figuras, rotina, execução e penalidades do painel de árbitros." }, situacao: "Ativa" },
+  { id: "mod-polo-aquatico", nome: "Polo Aquático", codigo: "WP", formato: "Equipe", unidadeResultado: "Pontos", descricao: "Competições de polo aquático entre equipes.", aquatica: { unidadePadrao: "Metros", estilos: ["Livre"], permiteRevezamentos: false, permiteSomaIdades: false, permiteInscricaoParcial: true, temposAQUA: true, temposIPC: false, temposMASTER: false, regraDesqualificacao: "Aplicar regras de exclusões, expulsões, posse e súmula digital." }, situacao: "Ativa" },
+  { id: "mod-saltos-ornamentais", nome: "Saltos Ornamentais", codigo: "D", formato: "Individual", unidadeResultado: "Pontos", descricao: "Provas de saltos ornamentais em trampolim e plataforma.", aquatica: { unidadePadrao: "Metros", estilos: ["Livre"], permiteRevezamentos: false, permiteSomaIdades: false, permiteInscricaoParcial: true, temposAQUA: true, temposIPC: false, temposMASTER: false, regraDesqualificacao: "Aplicar grau de dificuldade, execução, competição e notas dos árbitros." }, situacao: "Ativa" },
+];
 
 export function emptyDatabase(): Database {
   return {
@@ -13,6 +70,7 @@ export function emptyDatabase(): Database {
     parceiros: [],
     modalidades: [],
     categorias: [],
+    provas: [],
     atletas: [],
     vinculosAtleta: [],
     equipes: [],
@@ -92,12 +150,31 @@ export function loadDatabase(): Database {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Database>;
       const base = emptyDatabase();
-      return Object.fromEntries(
+      const loaded = Object.fromEntries(
         (Object.keys(base) as (keyof Database)[]).map((key) => [
           key,
           Array.isArray(parsed[key]) ? parsed[key] : base[key],
         ])
       ) as unknown as Database;
+      loaded.categorias = loaded.categorias.map(normalizeCategory);
+      loaded.provas = loaded.provas.map(normalizeProva);
+      if (!localStorage.getItem(AQUATIC_MODALITIES_KEY)) {
+        const additions = AQUATIC_MODALITIES.filter((sport) => !loaded.modalidades.some((item) => item.id === sport.id));
+        const proofAdditions = DEFAULT_PROVAS.filter((prova) => !loaded.provas.some((item) => item.id === prova.id));
+        const migratedProvas = [...loaded.provas, ...proofAdditions];
+        const migrated = { ...loaded, modalidades: [...loaded.modalidades, ...additions], provas: migratedProvas };
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+          localStorage.setItem(AQUATIC_MODALITIES_KEY, "complete");
+        } catch {
+          return migrated;
+        }
+        return migrated;
+      }
+      if (loaded.provas.length === 0) {
+        return { ...loaded, provas: DEFAULT_PROVAS };
+      }
+      return loaded;
     }
     // Try migrating legacy v1 data if present
     const legacyRaw = localStorage.getItem(LEGACY_KEY);
@@ -259,8 +336,10 @@ export function demoDatabase(): Database {
         formato: "Misto",
         unidadeResultado: "Tempo",
         descricao: "Piscina curta e longa, provas individuais e revezamentos.",
+        aquatica: { unidadePadrao: "Metros", estilos: ["Livre", "Costas", "Peito", "Borboleta", "Medley"], permiteRevezamentos: true, permiteSomaIdades: true, permiteInscricaoParcial: true, temposAQUA: true, temposIPC: true, temposMASTER: true, regraDesqualificacao: "Aplicar regras oficiais de largada, voltas, viradas e chegada." },
         situacao: "Ativa",
       },
+      ...AQUATIC_MODALITIES,
       {
         id: "mod-triathlon",
         nome: "Triathlon",
@@ -318,13 +397,15 @@ export function demoDatabase(): Database {
         situacao: "Aprovada",
       },
     ],
+    provas: DEFAULT_PROVAS,
     categorias: [
-      { id: "cat-5km-m", nome: "5 km Masculino", modalidadeId: "mod-corrida", genero: "Masculino", idadeMin: 16, prova: "5 km", situacao: "Ativa" },
-      { id: "cat-5km-f", nome: "5 km Feminino", modalidadeId: "mod-corrida", genero: "Feminino", idadeMin: 16, prova: "5 km", situacao: "Ativa" },
-      { id: "cat-10km", nome: "10 km Geral", modalidadeId: "mod-corrida", genero: "Misto", idadeMin: 18, prova: "10 km", situacao: "Ativa" },
-      { id: "cat-rev4x5", nome: "Revezamento 4x5 km", modalidadeId: "mod-corrida", genero: "Misto", idadeMin: 16, prova: "4x5 km Equipes", situacao: "Ativa" },
-      { id: "cat-nat-100l", nome: "100m Livre Sênior", modalidadeId: "mod-natacao", genero: "Aberto", idadeMin: 18, prova: "100m Livre", situacao: "Ativa" },
-      { id: "cat-nat-rev", nome: "Revezamento 4x50m Livre", modalidadeId: "mod-natacao", genero: "Misto", idadeMin: 15, prova: "4x50m Equipes", situacao: "Ativa" },
+      { id: "cat-ab", codigo: "AB", nome: "Absoluto", modalidadeId: "mod-natacao", genero: "Mixed", idadeMin: -1, idadeMax: -1, tipoFaixa: "Global", escopo: "Global", nacao: "BRA", listaClasses: [], somaIdades: false, situacao: "Ativa" },
+      { id: "cat-pm", codigo: "PM", nome: "Pré-Mirim", modalidadeId: "mod-natacao", genero: "Mens", idadeMin: 8, idadeMax: 8, tipoFaixa: "Global", escopo: "Global", nacao: "BRA", listaClasses: [], somaIdades: false, situacao: "Ativa" },
+      { id: "cat-mr", codigo: "MR", nome: "Mirim", modalidadeId: "mod-natacao", genero: "Mixed", idadeMin: 9, idadeMax: 10, tipoFaixa: "Classes Oficiais", escopo: "Global", nacao: "BRA", listaClasses: [], somaIdades: false, situacao: "Ativa" },
+      { id: "cat-jv", codigo: "JV", nome: "Juvenil", modalidadeId: "mod-natacao", genero: "Mixed", idadeMin: 15, idadeMax: 16, tipoFaixa: "Classes Oficiais", escopo: "Global", nacao: "BRA", listaClasses: [], somaIdades: false, situacao: "Ativa" },
+      { id: "cat-sn", codigo: "SN", nome: "Sênior", modalidadeId: "mod-natacao", genero: "Mixed", idadeMin: 20, idadeMax: -1, tipoFaixa: "Classes Oficiais", escopo: "Global", nacao: "BRA", listaClasses: [], somaIdades: false, situacao: "Ativa" },
+      { id: "cat-20-24", codigo: "20-24", nome: "Pré-Masters", modalidadeId: "mod-natacao", genero: "Mixed", idadeMin: 20, idadeMax: 24, tipoFaixa: "Masters Individual", escopo: "Global", nacao: "AQUA", listaClasses: [], somaIdades: false, situacao: "Ativa" },
+      { id: "cat-masters-relay", codigo: "80-99", nome: "Masters 80+ Relay", modalidadeId: "mod-natacao", genero: "Mixed", idadeMin: 80, idadeMax: 99, tipoFaixa: "Masters Relay", escopo: "Global", nacao: "AQUA", listaClasses: [], somaIdades: true, situacao: "Ativa" },
     ],
     clubes: [
       { id: "clb-1", nome: "Associação Atletismo Paulista", sigla: "AAP", documento: "22.111.000/0001-20", cidade: "São Paulo", estado: "SP", responsavel: "Marcos Teixeira", email: "contato@aap.org.br", telefone: "(11) 98888-1001", situacao: "Ativo" },
@@ -602,7 +683,7 @@ export function demoDatabase(): Database {
       { id: "usr-1", nome: "Admin Plataforma", email: "admin@sportfit.com.br", perfilId: "perfil-admin", entidadeIds: [], ultimoAcesso: "2026-12-26T05:50:00Z", situacao: "Ativo" },
       { id: "usr-2", nome: "Helena Vasconcelos", email: "helena@fpca.org.br", perfilId: "perfil-entidade", entidadeIds: ["ent-fpca"], ultimoAcesso: "2026-12-25T18:10:00Z", situacao: "Ativo" },
       { id: "usr-3", nome: "Camila Nogueira", email: "camila@ligasulnatacao.com.br", perfilId: "perfil-entidade", entidadeIds: ["ent-lsn"], ultimoAcesso: "2026-12-24T14:40:00Z", situacao: "Ativo" },
-      { id: "usr-4", nome: "Marcos Teixeira", email: "contato@aap.org.br", perfilId: "perfil-clube", entidadeIds: ["ent-fpca"], situacao: "Convidado" },
+      { id: "usr-4", nome: "Marcos Teixeira", email: "contato@aap.org.br", perfilId: "perfil-clube", entidadeIds: ["ent-fpca"], clubeId: "clb-1", cargo: "Técnico", situacao: "Convidado", conviteData: "2026-12-24", podeInscreverAtletas: true, podeAprovarInscricoes: false, podeLancarResultados: false },
     ],
     historico: [
       { id: "hist-1", dataHora: "2026-12-21T16:15:00Z", usuario: "Helena Vasconcelos", entidadeId: "ent-fpca", modulo: "Reembolsos", acao: "Reembolso", resumo: "Reembolso integral de R$ 110,00 concluído para Mariana Oliveira (INS-1007)." },

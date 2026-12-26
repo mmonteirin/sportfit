@@ -76,6 +76,7 @@ export interface Entidade {
   situacao: EntityStatus;
   observacoes?: string;
   criadoEm: string;
+  logoUrl?: string;
 }
 
 export interface Dirigente {
@@ -90,6 +91,27 @@ export interface Dirigente {
   situacao: "Ativo" | "Inativo" | "Afastado";
 }
 
+export type ClubOrganizationType = "Clube" | "Equipe (Escola, Universidade...)" | "Seleção Nacional" | "Seleção Regional";
+export type ClubAccountType = "Corrente" | "Poupança" | "Pagamento" | "Salário";
+export type ClubPixKeyType = "CPF" | "CNPJ" | "Telefone" | "E-mail" | "Chave aleatória (EVP)" | "Sem Chave" | "Usar Agência/Conta";
+
+export interface ClubSectorEmail {
+  id: string;
+  setor: string;
+  email: string;
+}
+
+export interface ClubBankDetails {
+  instituicao: string;
+  tipoConta: ClubAccountType | "";
+  agencia: string;
+  digitoAgencia: string;
+  conta: string;
+  digitoConta: string;
+  tipoChavePix: ClubPixKeyType | "";
+  chavePix: string;
+}
+
 export interface Clube {
   id: string;
   nome: string;
@@ -101,6 +123,29 @@ export interface Clube {
   email: string;
   telefone: string;
   situacao: "Ativo" | "Pendente" | "Inativo";
+  tipo?: ClubOrganizationType;
+  organizacaoId?: string;
+  pais?: string;
+  paisEndereco?: string;
+  ddiTelefone?: string;
+  site?: string;
+  instagram?: string;
+  facebook?: string;
+  cep?: string;
+  endereco?: string;
+  numero?: string;
+  bairro?: string;
+  complemento?: string;
+  emailsSetoriais?: ClubSectorEmail[];
+  razaoSocial?: string;
+  inscricaoMunicipal?: string;
+  inscricaoEstadual?: string;
+  naturezaJuridica?: string;
+  dataFundacao?: string;
+  corDestaque?: string;
+  licenca?: string;
+  logoUrl?: string;
+  dadosBancarios?: ClubBankDetails;
 }
 
 export type AffiliationStatus = "Ativo" | "Solicitado" | "Em revisão" | "Encerrado" | "Recusado";
@@ -147,6 +192,28 @@ export interface Parceiro {
 }
 
 // --- Sports ---
+export interface AquaticModalityRules {
+  unidadePadrao: "Metros" | "Jardas";
+  estilos: ("Livre" | "Costas" | "Peito" | "Borboleta" | "Medley")[];
+  permiteRevezamentos: boolean;
+  permiteSomaIdades: boolean;
+  permiteInscricaoParcial: boolean;
+  temposAQUA: boolean;
+  temposIPC: boolean;
+  temposMASTER: boolean;
+  regraDesqualificacao: string;
+}
+
+export interface AquaticIndexConfig {
+  sistema: "AQUA 2026" | "IPC" | "MASTER";
+  provaId: string;
+  idadeMin: number;
+  idadeMax: number;
+  sexo: "All" | "Mens" | "Womens" | "Mixed";
+  tempoBase: string;
+  pontosBase: number;
+}
+
 export interface Modalidade {
   id: string;
   nome: string;
@@ -154,19 +221,76 @@ export interface Modalidade {
   formato: "Individual" | "Equipe" | "Misto";
   unidadeResultado: "Tempo" | "Pontos" | "Distância" | "Posição";
   descricao: string;
+  aquatica?: AquaticModalityRules;
   situacao: "Ativa" | "Inativa";
 }
 
 export interface Categoria {
   id: string;
   nome: string;
+  codigo: string;
   modalidadeId: string;
-  genero: "Masculino" | "Feminino" | "Misto" | "Aberto";
-  idadeMin?: number;
-  idadeMax?: number;
-  prova?: string;
+  genero: "All" | "Mens" | "Womens" | "Mixed" | "Other";
+  generoAntigo?: "Masculino" | "Feminino" | "Misto" | "Aberto";
+  idadeMin: number;
+  idadeMax: number;
+  tipoFaixa: "Global" | "Subclasses Oficiais" | "Classes Oficiais" | "Canada Age Groups" | "FFN Categories" | "USA Age Groups" | "Masters Individual" | "Masters Relay";
+  escopo: "Global" | "BRA" | "CAN" | "FRA" | "USA" | "AQUA";
+  nacao: string;
+  nacaoNome?: string;
+  listaClasses: string[];
+  somaIdades: boolean;
   regras?: string;
   situacao: "Ativa" | "Inativa";
+}
+
+export interface Prova {
+  id: string;
+  codigo: string;
+  nome: string;
+  modalidadeId: string;
+  unidadeDistancia: "Metros" | "Jardas";
+  distancia: number;
+  tipo: "Individual" | "Equipe";
+  integrantes: number;
+  estilo: "Livre" | "Costas" | "Peito" | "Borboleta" | "Medley";
+  escopo: "Global" | "BRA" | "CAN" | "FRA" | "USA" | "AQUA";
+  descricao?: string;
+  situacao: "Ativa" | "Inativa";
+}
+
+export type FunctionalClassificationStatus = "Sem status" | "Nova" | "Em Revisão" | "Em Observação" | "Confirmada (CPB)" | "Confirmada (IPC)";
+
+export interface AthleteFunctionalClass {
+  classe: string;
+  status: FunctionalClassificationStatus;
+}
+
+export interface AthleteEmergencyContact {
+  id: string;
+  nome: string;
+  ddi: string;
+  telefone: string;
+  parentesco: string;
+}
+
+export interface AthleteAddress {
+  cep: string;
+  logradouro: string;
+  numero: string;
+  bairro: string;
+  complemento: string;
+  cidade: string;
+  estado: string;
+  pais: string;
+}
+
+export interface AthleteSportLinkDraft {
+  modalidadeId: string;
+  entidadeId: string;
+  clubeId: string;
+  categoriaId: string;
+  registroFederativo: string;
 }
 
 export interface Atleta {
@@ -174,15 +298,48 @@ export interface Atleta {
   nome: string;
   documento: string; // CPF or federation ID (used for deduplication)
   nascimento: string;
-  genero: "Masculino" | "Feminino" | "Outro";
+  genero: "Masculino" | "Feminino" | "Misto" | "Outro";
   email: string;
   telefone: string;
+  ddiTelefone?: string;
   cidade: string;
   responsavelLegal?: string; // for minors
   modalidadePrincipalId: string;
   situacao: "Ativo" | "Inativo" | "Suspenso";
   observacoes?: string;
   criadoEm: string;
+  atualizadoEm?: string;
+  logoUrl?: string;
+  nomeSocial?: string;
+  nomeEventos?: string;
+  pais?: string;
+  licenca?: string;
+  classificacaoFuncional?: {
+    livreCostasBorboleta: AthleteFunctionalClass;
+    peito: AthleteFunctionalClass;
+    medley: AthleteFunctionalClass;
+    tipoDeficiencia: string;
+    codigosExcecao: string[];
+    tagsElegibilidade: string[];
+    licencaIpc: string;
+  };
+  filiacao?: {
+    genitor1Nome: string;
+    genitor1Genero: "Masculino" | "Feminino" | "";
+    genitor2Nome: string;
+    genitor2Genero: "Masculino" | "Feminino" | "";
+  };
+  endereco?: AthleteAddress;
+  usarCin?: boolean;
+  cin?: string;
+  rg?: string;
+  rgDigito?: string;
+  orgaoEmissor?: string;
+  ufDocumento?: string;
+  tipoSanguineo?: string;
+  alergias?: string;
+  contatosEmergencia?: AthleteEmergencyContact[];
+  vinculosEsportivos?: AthleteSportLinkDraft[];
 }
 
 export interface VinculoAtleta {
@@ -199,6 +356,13 @@ export interface VinculoAtleta {
   situacao: "Ativo" | "Transferido" | "Encerrado";
 }
 
+export interface RelayComponent {
+  atletaId: string;
+  ordem: number;
+  etapa: number;
+  tempoEntrada?: string;
+}
+
 export interface Equipe {
   id: string;
   nome: string;
@@ -208,6 +372,7 @@ export interface Equipe {
   categoriaId?: string;
   tecnico: string;
   atletaIds: string[];
+  componentesRevezamento?: RelayComponent[];
   situacao: "Ativa" | "Inativa";
 }
 
@@ -221,11 +386,93 @@ export type EventStatus =
   | "Encerrado"
   | "Cancelado";
 
+export interface CompetitionStage {
+  id: string;
+  nome: string;
+  data: string;
+  aquecimentoInicio: string;
+  aquecimentoFim: string;
+  inicio: string;
+  fim: string;
+  prazoRevezamento: string;
+  limiteInscricoesAtleta: number;
+  limiteRevezamento: number;
+  valorAtleta: number;
+  valorClube: number;
+}
+
+export interface CompetitionConfig {
+  pais: string;
+  licenca: string;
+  calculoIdade: "Ano de nascimento" | "Idade na competição";
+  idadeMinima: number;
+  idadeMaxima: number;
+  reservasRevezamento: number;
+  limiteInscricoesAtleta: number;
+  limiteInscricoesRevezamento: number;
+  indiceTecnico: "AQUA 2026" | "IPS" | "MASTER";
+  considerarTemposDesde: string;
+  considerarTemposAte: string;
+  apenasTemposOficiais: boolean;
+  considerarAberturasRevezamento: boolean;
+  considerarParciaisRecordes: boolean;
+  homologarResultados: boolean;
+  publicarResultados: boolean;
+  entidadesParticipantes: string[];
+  nomeInstalacao: string;
+  endereco: string;
+  numero: string;
+  bairro: string;
+  complemento: string;
+  cidade: string;
+  estado: string;
+  logoEsquerdo: string;
+  logoDireito: string;
+  logoRodape: string;
+  permitirInscricoes: boolean;
+  permitirCadastroAtletasTecnicos: boolean;
+  permitirInclusaoTardia: boolean;
+  autoInscricao: "Desligada" | "Atleta escolhe provas e paga" | "Atleta confirma participação";
+  permitirCortes: boolean;
+  prazoCancelamentos: string;
+  permitirComponentesRevezamento: boolean;
+  habilitarParaCBDA: boolean;
+  excecaoClasseRevezamento: number;
+  etapas: CompetitionStage[];
+  moeda: string;
+  metodosPagamento: string[];
+  permitirCobrancaIndividual: boolean;
+  taxaIndividualRegular: number;
+  taxaIndividualAtrasada: number;
+  taxaRevezamentoRegular: number;
+  taxaRevezamentoAtrasada: number;
+  taxaClube: number;
+  piscina: "25m (SCM)" | "50m (LCM)" | "25y (SCY)";
+  primeiraRaia: number;
+  ultimaRaia: number;
+  tipoCronometragem: "Automático" | "Semiautomático" | "Manual";
+  touchpads: "2 Touchpads (Near/Far)" | "1 Touchpad (Near)";
+  sistemasCronometragem: string[];
+  placarEletronico: string;
+  pontuarTodasEliminatorias: boolean;
+  finaisEmFaixas: boolean;
+  tabelaPontos: string;
+  tabelasRecordes: string[];
+  indicesAquaticos?: AquaticIndexConfig[];
+  regrasEspecificas?: string;
+  documentos: string[];
+  premiarAte: number;
+  premiarEliminatorias: boolean;
+  arbitroGeral: string;
+  escalaArbitragem: string;
+}
+
 export interface Evento {
   id: string;
   nome: string;
   entidadeId: string;
   modalidadeId: string;
+  circuitoId?: string;
   tipo: "Evento" | "Campeonato" | "Etapa de circuito" | "Festival";
   data: string;
   dataFim?: string;
@@ -240,6 +487,7 @@ export interface Evento {
   regulamentoUrl?: string;
   descricao?: string;
   situacao: EventStatus;
+  configuracaoCompeticao?: CompetitionConfig;
 }
 
 export type RegistrationType = "Individual" | "Equipe";
@@ -254,6 +502,13 @@ export interface Inscricao {
   equipeId?: string;
   clubeId?: string;
   categoriaId?: string;
+  provaId?: string;
+  etapaId?: string;
+  raia?: number;
+  serie?: number;
+  tempoEntrada?: string;
+  statusBalizamento?: "Pendente" | "Confirmada" | "Cortada" | "Reclassificada";
+  componentesRevezamento?: RelayComponent[];
   prova?: string;
   lote: string;
   valor: number;
@@ -271,6 +526,10 @@ export interface Resultado {
   inscricaoId?: string;
   modalidadeId: string;
   categoriaId?: string;
+  provaId?: string;
+  etapaId?: string;
+  raia?: number;
+  serie?: number;
   tipoParticipacao: RegistrationType;
   atletaId?: string;
   equipeId?: string;
@@ -278,6 +537,11 @@ export interface Resultado {
   posicao: number;
   marca: string; // e.g., "00:18:42", "94.5 pts", "6.42 m"
   recorde?: boolean;
+  desqualificado?: boolean;
+  motivoDesqualificacao?: string;
+  tempoReacao?: string;
+  pontuacaoIndexada?: number;
+  indiceSistema?: "AQUA 2026" | "IPC" | "MASTER";
   situacao: ResultStatus;
   observacoes?: string;
   atualizadoEm: string;
@@ -298,6 +562,37 @@ export interface Recorde {
   situacao: "Homologado" | "Em análise";
 }
 
+export type CircuitFrameGender = "Todos" | "Masculino" | "Feminino" | "Misto";
+export type CircuitTieBreaker =
+  | "Mais 1ºs lugares"
+  | "Mais 2ºs lugares"
+  | "Mais 3ºs lugares"
+  | "Mais atletas participantes"
+  | "Mais etapas pontuadas"
+  | "Maior pontuação numa etapa"
+  | "Mais pontos na última etapa"
+  | "Menor tempo na prova"
+  | "Maior pontuação AQUA";
+
+export interface CircuitFrameStageTable {
+  etapaId: string;
+  tabelaId: string;
+  tabelaNome: string;
+}
+
+export interface CircuitFrame {
+  id: string;
+  nome: string;
+  naipe: CircuitFrameGender;
+  melhoresEtapas?: number;
+  minimoEtapas?: number;
+  provasIndividuais: boolean;
+  revezamentos: boolean;
+  tabelasPorEtapa: CircuitFrameStageTable[];
+  criterioClubes: CircuitTieBreaker[];
+  criterioAtletas: CircuitTieBreaker[];
+}
+
 export interface Circuito {
   id: string;
   nome: string;
@@ -308,6 +603,12 @@ export interface Circuito {
   tabelaPontos: string; // comma-separated, e.g. "25,18,15,12,10,8,6,4,2,1"
   descartes: number;
   criterioDesempate: string;
+  observacoes?: string;
+  melhoresEtapas?: number;
+  minimoEtapas?: number;
+  bonusTodasEtapas?: number;
+  rankingAtletas?: boolean;
+  quadros?: CircuitFrame[];
   situacao: "Planejado" | "Ativo" | "Encerrado";
 }
 
@@ -342,6 +643,8 @@ export interface LancamentoFinanceiro {
   origem: FinanceOrigin;
   eventoId?: string;
   inscricaoId?: string;
+  clubeId?: string;
+  destinatarioEmail?: string;
   formaPagamento: "Pix" | "Cartão" | "Boleto" | "Transferência" | "Dinheiro" | "Outro";
   dataVencimento: string;
   dataPagamento?: string;
@@ -447,7 +750,15 @@ export interface Usuario {
   email: string;
   perfilId: string;
   entidadeIds: string[]; // empty with Plataforma scope = all
+  clubeId?: string;
+  cargo?: string;
+  telefone?: string;
+  conviteData?: string;
+  conviteExpiraEm?: string;
   ultimoAcesso?: string;
+  podeInscreverAtletas?: boolean;
+  podeLancarResultados?: boolean;
+  podeAprovarInscricoes?: boolean;
   situacao: "Ativo" | "Convidado" | "Bloqueado";
 }
 
@@ -470,6 +781,7 @@ export interface Database {
   parceiros: Parceiro[];
   modalidades: Modalidade[];
   categorias: Categoria[];
+  provas: Prova[];
   atletas: Atleta[];
   vinculosAtleta: VinculoAtleta[];
   equipes: Equipe[];

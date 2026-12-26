@@ -1,5 +1,6 @@
 import type {
   Circuito,
+  CircuitFrame,
   Database,
   HistoricoItem,
   LancamentoFinanceiro,
@@ -166,6 +167,26 @@ export function statusTone(status: string): "green" | "blue" | "amber" | "red" |
   return "gray";
 }
 
+function escapeHtml(value: string | number): string {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+export function printTableReport(title: string, subtitle: string, headers: string[], rows: (string | number)[][]): void {
+  const reportWindow = window.open("", "_blank", "width=1100,height=800");
+  if (!reportWindow) return;
+  const tableHeader = headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("");
+  const tableRows = rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(value)}</td>`).join("")}</tr>`).join("");
+  reportWindow.document.write(`<!doctype html><html><head><title>${escapeHtml(title)}</title><style>@page{margin:12mm}body{font-family:Arial,sans-serif;color:#17243a;margin:0}header{border-bottom:3px solid #145fd8;padding:14px 18px}h1{font-size:20px;margin:0}p{margin:5px 0 0;color:#60728a;font-size:12px}table{width:100%;border-collapse:collapse;margin:18px;font-size:11px}th{background:#eef4fb;text-align:left;border-bottom:1px solid #cbd7e6;padding:8px}td{border-bottom:1px solid #e5ebf2;padding:7px}footer{margin:18px;color:#60728a;font-size:10px}@media print{button{display:none}}</style></head><body><header><h1>${escapeHtml(title)}</h1><p>${escapeHtml(subtitle)}</p></header><table><thead><tr>${tableHeader}</tr></thead><tbody>${tableRows}</tbody></table><footer>Gerado pelo Sportfit em ${escapeHtml(new Date().toLocaleString("pt-BR"))}</footer></body></html>`);
+  reportWindow.document.close();
+  reportWindow.focus();
+  reportWindow.print();
+}
+
 export function exportCsv(filename: string, headers: string[], rows: (string | number)[][]): void {
   const escape = (cell: string | number) => {
     const str = String(cell ?? "");
@@ -208,7 +229,8 @@ export interface StandingRow {
 export function computeCircuitStandings(
   db: Database,
   circuito: Circuito,
-  mode: "Individual" | "Por clube" = "Individual"
+  mode: "Individual" | "Por clube" = "Individual",
+  frame?: CircuitFrame
 ): StandingRow[] {
   const stages = db.etapasCircuito
     .filter((e) => e.circuitoId === circuito.id && e.situacao !== "Cancelada")
@@ -217,9 +239,23 @@ export function computeCircuitStandings(
   const map = new Map<string, StandingRow>();
 
   for (const stage of stages) {
-    const results = db.resultados.filter(
-      (r) => r.eventoId === stage.eventoId && r.situacao === "Publicado"
-    );
+    const results = db.resultados.filter((r) => {
+      if (r.eventoId !== stage.eventoId || r.situacao !== "Publicado" || r.desqualificado) return false;
+      if (!frame) return true;
+      if (frame.naipe !== "Todos") {
+        const category = db.categorias.find((item) => item.id === r.categoriaId);
+        const gender = category?.genero;
+        const matchesFrame = gender === "All"
+          || (frame.naipe === "Masculino" && gender === "Mens")
+          || (frame.naipe === "Feminino" && gender === "Womens")
+          || (frame.naipe === "Misto" && gender === "Mixed");
+        if (!matchesFrame) return false;
+      }
+      if (frame.provasIndividuais && frame.revezamentos) return true;
+      if (frame.provasIndividuais && r.tipoParticipacao === "Individual") return true;
+      if (frame.revezamentos && r.tipoParticipacao === "Equipe") return true;
+      return false;
+    });
     for (const r of results) {
       const basePts = pointsTable[r.posicao - 1] ?? 0;
       const weighted = Math.round(basePts * (stage.peso || 1) * 100) / 100;
@@ -279,13 +315,30 @@ export function computeCircuitStandings(
   }
 
   const rows = Array.from(map.values()).map((row) => {
-    const entries = Object.entries(row.stagePoints);
+    let entries = Object.entries(row.stagePoints);
     row.etapasDisputadas = entries.length;
-    row.bruto = Math.round(entries.reduce((s, [, v]) => s + v, 0) * 100) / 100;
 
-    // Apply drop rule only when athlete competed in more stages than drops
-    const drops = Math.max(0, Math.min(circuito.descartes || 0, Math.max(0, stages.length - 1)));
-    if (drops > 0 && entries.length >= stages.length && stages.length > 1) {
+    const minimoEtapas = Math.max(0, frame?.minimoEtapas || circuito.minimoEtapas || 0);
+    if (minimoEtapas > 0 && entries.length < minimoEtapas) {
+      entries = [];
+      row.etapasDisputadas = 0;
+      row.bruto = 0;
+    } else {
+      const melhoresEtapas = frame?.melhoresEtapas || circuito.melhoresEtapas || 0;
+      if (melhoresEtapas > 0 && entries.length > melhoresEtapas) {
+        entries = [...entries].sort((a, b) => b[1] - a[1]).slice(0, melhoresEtapas);
+      }
+      row.bruto = Math.round(entries.reduce((s, [, v]) => s + v, 0) * 100) / 100;
+
+      const completouTodas = stages.length > 0 && row.etapasDisputadas >= stages.length;
+      if (completouTodas && (circuito.bonusTodasEtapas || 0) !== 0) {
+        row.bruto = Math.round((row.bruto + (circuito.bonusTodasEtapas || 0)) * 100) / 100;
+      }
+    }
+
+    // Apply drop rule inside the final selected stage set.
+    const drops = Math.max(0, Math.min(circuito.descartes || 0, Math.max(0, entries.length - 1)));
+    if (drops > 0 && entries.length > 1) {
       const sortedAsc = [...entries].sort((a, b) => a[1] - b[1]);
       const dropped = sortedAsc.slice(0, drops);
       row.droppedStageIds = dropped.map(([id]) => id);

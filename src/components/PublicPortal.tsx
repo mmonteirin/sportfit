@@ -6,6 +6,9 @@ import {
   formatDate,
   getEnabledSportIds,
   getEntityName,
+  getAthleteName,
+  getClubName,
+  getEventName,
   getSportName,
   money,
   statusTone,
@@ -77,6 +80,14 @@ export function PublicPortal({ db, isAuthenticated, setDb, onOpenAdmin }: Public
         .filter((e) => e.situacao !== "Cancelado" && e.situacao !== "Rascunho")
         .sort((a, b) => a.data.localeCompare(b.data)),
     [db.eventos]
+  );
+
+  const publishedResults = useMemo(
+    () => db.resultados
+      .filter((result) => result.situacao === "Publicado")
+      .sort((a, b) => b.atualizadoEm.localeCompare(a.atualizadoEm) || a.posicao - b.posicao)
+      .slice(0, 8),
+    [db.resultados]
   );
 
   const portalPartners = useMemo(
@@ -581,6 +592,20 @@ export function PublicPortal({ db, isAuthenticated, setDb, onOpenAdmin }: Public
               </section>
             )}
 
+            {publishedResults.length > 0 && (
+              <section className="portal-section">
+                <div className="portal-container page-stack">
+                  <div className="p-sec-head"><div><div className="eyebrow blue">AO VIVO E PUBLICADO</div><h2>Últimos resultados oficiais</h2></div></div>
+                  <div className="records p-public-results">
+                    {publishedResults.map((result) => {
+                      const athlete = result.tipoParticipacao === "Equipe" ? db.equipes.find((team) => team.id === result.equipeId)?.nome : getAthleteName(db, result.atletaId);
+                      return <article className="record" key={result.id}><div className="rank-pos">{result.desqualificado ? "DQ" : `${result.posicao}º`}</div><div className="record-main"><strong>{athlete || "Participante"}</strong><div className="record-meta"><span><em>Evento:</em> {getEventName(db, result.eventoId)}</span><span><em>Clube:</em> {getClubName(db, result.clubeId)}</span>{result.serie && result.raia && <span><em>Série/Raia:</em> {result.serie}/{result.raia}</span>}<span><em>Marca:</em> {result.marca}</span></div></div>{result.recorde && <Badge label="Recorde" tone="amber" />}<Badge label="Publicado" tone="green" /></article>;
+                    })}
+                  </div>
+                </div>
+              </section>
+            )}
+
             {/* PARCEIROS E APOIO INSTITUCIONAL (sincronizado ao vivo!) */}
             {portalPartners.length > 0 && (
               <section className="portal-section">
@@ -788,7 +813,7 @@ export function PublicPortal({ db, isAuthenticated, setDb, onOpenAdmin }: Public
                   <article key={c.id} className="modern-card">
                     <div className="modern-card-body">
                       <div className="mc-head">
-                        <div className="crest-square">{c.sigla || c.nome.slice(0, 2).toUpperCase()}</div>
+                        <div className="crest-square logo-avatar" style={c.logoUrl ? { background: "#fff" } : undefined}>{c.logoUrl ? <img src={c.logoUrl} alt={`Logo ${c.nome}`} /> : (c.sigla || c.nome.slice(0, 2).toUpperCase())}</div>
                         <div className="mc-title">
                           <strong>{c.nome}</strong>
                           <span className="muted-sm">{c.cidade}/{c.estado}</span>

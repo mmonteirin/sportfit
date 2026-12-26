@@ -62,6 +62,7 @@ export function LancamentosView({
   }, [db.lancamentos, nature, selectedEntity, pendingOnly, search]);
 
   const totalValor = list.filter((l) => l.situacao !== "Cancelado").reduce((s, l) => s + l.valor, 0);
+  const selectedClub = db.clubes.find((club) => club.id === draft?.clubeId);
 
   function openNew() {
     setDraft({
@@ -170,6 +171,8 @@ export function LancamentosView({
                     <span><em>Origem:</em> {l.origem}</span>
                     <span><em>Venc.:</em> {formatDate(l.dataVencimento)}</span>
                     {l.eventoId && <span><em>Evento:</em> {getEventName(db, l.eventoId)}</span>}
+                    {l.clubeId && <span><em>Clube:</em> {db.clubes.find((club) => club.id === l.clubeId)?.nome || "—"}</span>}
+                    {l.destinatarioEmail && <span><em>E-mail:</em> {l.destinatarioEmail}</span>}
                     <span><em>Forma:</em> {l.formaPagamento}</span>
                   </div>
                 </div>
@@ -205,10 +208,39 @@ export function LancamentosView({
               </div>
               <div className="field">
                 <label>Entidade *</label>
-                <select required value={draft.entidadeId} onChange={(e) => setDraft({ ...draft, entidadeId: e.target.value })}>
+                <select required value={draft.entidadeId} onChange={(e) => setDraft({
+                  ...draft,
+                  entidadeId: e.target.value,
+                  ...(mode === "contas-receber" ? { clubeId: undefined, destinatarioEmail: undefined } : {}),
+                })}>
                   {db.entidades.map((ent) => <option key={ent.id} value={ent.id}>{ent.nome}</option>)}
                 </select>
               </div>
+              {mode === "contas-receber" && <>
+                <div className="field">
+                  <label>Clube a cobrar</label>
+                  <select value={draft.clubeId || ""} onChange={(e) => {
+                    const clubId = e.target.value;
+                    const club = db.clubes.find((item) => item.id === clubId);
+                    const financeEmail = club?.emailsSetoriais?.find((item) => item.setor.toLocaleLowerCase("pt-BR").includes("financ"))?.email;
+                    setDraft({ ...draft, clubeId: clubId || undefined, destinatarioEmail: financeEmail || club?.email || undefined });
+                  }}>
+                    <option value="">Nenhum</option>
+                    {db.clubes.filter((club) => db.filiacoes.some((affiliation) =>
+                      affiliation.clubeId === club.id && affiliation.entidadeId === draft.entidadeId &&
+                      affiliation.situacao !== "Encerrado" && affiliation.situacao !== "Recusado"
+                    )).map((club) => <option key={club.id} value={club.id}>{club.nome}</option>)}
+                  </select>
+                </div>
+                {draft.clubeId && <div className="field">
+                  <label>E-mail destinatário</label>
+                  <select value={draft.destinatarioEmail || ""} onChange={(e) => setDraft({ ...draft, destinatarioEmail: e.target.value || undefined })}>
+                    <option value="">Nenhum e-mail selecionado</option>
+                    {selectedClub?.email && <option value={selectedClub.email}>Geral · {selectedClub.email}</option>}
+                    {selectedClub?.emailsSetoriais?.map((item) => <option key={item.id} value={item.email}>{item.setor} · {item.email}</option>)}
+                  </select>
+                </div>}
+              </>}
               <div className="field">
                 <label>Evento relacionado</label>
                 <select value={draft.eventoId || ""} onChange={(e) => setDraft({ ...draft, eventoId: e.target.value || undefined })}>

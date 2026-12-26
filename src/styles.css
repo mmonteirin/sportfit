@@ -1,7 +1,7 @@
 :root {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: Inter, "SF Pro Text", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #17243a;
-  background: #f3f6fb;
+  background: #edf3f8;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -17,7 +17,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 h1, h2, h3, p { margin: 0; }
 h1, h2 { letter-spacing: -0.035em; color: #10264b; }
-h1 { font-size: clamp(1.7rem, 2.8vw, 2.3rem); line-height: 1.12; }
+h1 { font-size: clamp(1.55rem, 2.2vw, 2rem); line-height: 1.12; }
 h2 { font-size: 1.2rem; line-height: 1.25; }
 h3 { font-size: 1rem; color: #10264b; }
 
@@ -25,7 +25,7 @@ h3 { font-size: 1rem; color: #10264b; }
 
 /* Sidebar */
 .sidebar {
-  width: 274px;
+  width: 248px;
   flex-shrink: 0;
   background: #10264b;
   color: #fff;
@@ -89,12 +89,12 @@ h3 { font-size: 1rem; color: #10264b; }
 .nav svg { flex-shrink: 0; opacity: 0.85; }
 .nav:hover { background: #ffffff14; color: #fff; }
 .nav.active {
-  background: #ffffff1d;
+  background: #1b4f96;
   color: #fff;
   font-weight: 700;
   box-shadow: inset 3px 0 #00d478;
 }
-.nav.active svg { opacity: 1; color: #5af1b3; }
+.nav.active svg { opacity: 1; color: #55d7a7; }
 
 .sidebar-foot {
   padding: 12px 10px 2px;
@@ -111,7 +111,7 @@ h3 { font-size: 1rem; color: #10264b; }
 /* Main & Topbar */
 main { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .topbar {
-  min-height: 66px;
+  min-height: 58px;
   background: #fff;
   border-bottom: 1px solid #dce4ef;
   display: flex;
@@ -148,6 +148,7 @@ main { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .compact-select { padding: 7px 10px; font-size: 13px; }
 
 .content {
+  background: #edf3f8;
   width: 100%;
   max-width: 1460px;
   margin: 0 auto;
@@ -225,8 +226,8 @@ main { min-width: 0; flex: 1; display: flex; flex-direction: column; }
   font-size: 13.5px;
   transition: background 0.12s, border-color 0.12s;
 }
-.primary { background: #005be8; color: #fff; }
-.primary:hover { background: #0f48a8; }
+.primary { background: #145fd8; color: #fff; }
+.primary:hover { background: #0b4db5; }
 .primary:disabled { opacity: 0.45; cursor: not-allowed; }
 .secondary { border: 1px solid #cbd7e6; background: #fff; color: #17345c; }
 .secondary:hover { border-color: #88aef7; background: #f8fbff; }
@@ -256,8 +257,8 @@ main { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .stat, .panel, .list-panel, .empty-demo, .entity-card, .dialog {
   background: #fff;
   border: 1px solid #dce4ef;
-  box-shadow: 0 2px 8px #10264b07;
-  border-radius: 14px;
+  box-shadow: 0 3px 12px #10264b0a;
+  border-radius: 8px;
 }
 .stat {
   text-align: left;
@@ -539,6 +540,102 @@ button.stat:hover { transform: translateY(-2px); border-color: #86b0ff; }
 .multi label { display: flex; align-items: center; gap: 8px; }
 .dialog-actions { margin-top: 18px; display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
+/* Competition setup wizard */
+.competition-wizard { display: grid; gap: 16px; }
+.circuit-select-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.circuit-create-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, 0.5fr) auto; align-items: end; gap: 8px; margin-top: 10px; padding: 11px; border: 1px solid #cfe1dd; border-radius: 8px; background: #f2f8f6; }
+.wizard-summary { display: grid; grid-template-columns: minmax(150px, 1fr) 1.4fr auto; align-items: center; gap: 14px; }
+.wizard-summary > div:first-child { display: grid; gap: 3px; }
+.wizard-summary > div:first-child strong { color: #10264b; font-size: 14px; }
+.wizard-summary > div:first-child span, .wizard-summary > strong { color: #60728a; font-size: 12px; }
+.wizard-progress { height: 7px; overflow: hidden; border-radius: 99px; background: #e4ebf4; }
+.wizard-progress span { display: block; height: 100%; border-radius: inherit; background: #007a59; transition: width 0.2s ease; }
+.wizard-steps { display: flex; gap: 5px; overflow-x: auto; padding: 0 0 5px; border-bottom: 1px solid #e1e8f2; }
+.wizard-step { display: flex; align-items: center; gap: 6px; flex: 1 0 auto; padding: 8px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #586b82; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.wizard-step > span { display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: #edf1f6; color: #52657c; font-size: 11px; }
+.wizard-step.active { color: #007a59; border-bottom-color: #007a59; }
+.wizard-step.active > span { color: #fff; background: #007a59; }
+.wizard-content { min-height: 350px; max-height: min(58vh, 620px); overflow-y: auto; padding: 2px 3px 8px 0; }
+.wizard-section { display: grid; gap: 16px; }
+.wizard-section-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.wizard-section-heading h3 { margin: 0; color: #10264b; font-size: 16px; }
+.wizard-section-heading p { margin: 4px 0 0; color: #60728a; font-size: 12px; }
+.wizard-address { margin-top: 2px; }
+.entity-multi { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.entity-multi label, .device-grid label { min-width: 0; }
+.entity-multi label span, .device-grid label span { overflow-wrap: anywhere; }
+.logo-upload-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.logo-upload { align-content: start; padding: 11px; border: 1px solid #dbe3ed; border-radius: 8px; background: #fbfcfe; }
+.logo-upload input { min-width: 0; font-size: 11px; }
+.logo-upload small { color: #718198; font-size: 10.5px; }
+.logo-preview { max-width: 100%; width: auto; height: 46px; object-fit: contain; object-position: left center; }
+.logo-field { align-content: start; }
+.logo-upload-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.logo-upload-row input { min-width: 180px; }
+.logo-avatar { overflow: hidden; }
+.logo-avatar img, .athlete-logo, .crest-square img, .entity-avatar img { width: 100%; height: 100%; object-fit: contain; border-radius: inherit; background: #fff; }
+.athlete-record-main { display: grid; gap: 8px; }
+.athlete-logo-row { display: flex; align-items: center; gap: 9px; }
+.athlete-logo { width: 38px !important; height: 38px !important; border: 1px solid #dbe4ef; border-radius: 8px; object-fit: cover !important; }
+.athlete-logo.fallback { display: grid; place-items: center; background: #edf4ff; color: #005be8; font-size: 12px; font-weight: 800; }
+.competition-stages { display: grid; gap: 12px; }
+.competition-stage { display: grid; gap: 12px; padding: 13px; border: 1px solid #dbe3ed; border-radius: 8px; background: #fbfcfe; }
+.competition-stage .stage-top { padding-bottom: 8px; border-bottom: 1px solid #e7edf4; }
+.device-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.choice-row { display: flex; gap: 18px; flex-wrap: wrap; }
+.pool-preview { display: grid; gap: 8px; margin-top: 2px; }
+.pool-caption { display: flex; justify-content: space-between; gap: 8px; color: #52657c; font-size: 12px; }
+.pool-lanes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; padding: 8px; border-radius: 8px; background: #e9f4f3; }
+.pool-lanes span { display: grid; place-items: center; min-height: 38px; border: 1px solid #aad4ce; background: #fff; color: #315d59; font-size: 11px; font-weight: 700; }
+.circuit-frames-panel { display: grid; gap: 14px; }
+.circuit-frame-table-row { padding: 10px 12px; border: 1px solid #dce5ee; border-radius: 8px; background: #fbfcfe; }
+.circuit-frame-table-row label { margin-bottom: 3px; }
+.wizard-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wizard-tags > span { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 8px; border: 1px solid #dbe3ed; border-radius: 6px; color: #40546d; font-size: 11px; overflow-wrap: anywhere; }
+.wizard-tags button { padding: 0; border: 0; background: transparent; color: #697a90; font-size: 16px; line-height: 1; }
+.wizard-actions { justify-content: space-between; padding-top: 12px; border-top: 1px solid #e5ebf2; }
+.wizard-actions > button:first-child { margin-right: auto; }
+
+/* Athlete registration */
+.athlete-form-sections { display: grid; gap: 18px; max-height: 72vh; overflow-y: auto; padding: 1px 8px 5px 0; }
+.athlete-form-section { display: grid; gap: 13px; padding-bottom: 17px; border-bottom: 1px solid #e3eaf1; }
+.athlete-form-section:last-child { padding-bottom: 0; border-bottom: 0; }
+.athlete-form-section .wizard-section-heading { align-items: flex-start; }
+.document-search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.functional-class-field { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 10px; border: 1px solid #dce5ee; border-radius: 8px; background: #fbfcfd; }
+.functional-class-field > label { grid-column: 1 / -1; }
+.functional-help { padding: 10px 12px; border: 1px solid #dce5ee; border-radius: 7px; color: #54677e; font-size: 12px; }
+.functional-help summary { color: #28405e; font-weight: 700; cursor: pointer; }
+.functional-help p { margin: 8px 0 0; line-height: 1.55; }
+.emergency-contact-list { display: grid; gap: 6px; margin-bottom: 8px; }
+.emergency-contact-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid #dce5ee; border-radius: 7px; }
+.emergency-contact-row > span { display: grid; gap: 3px; min-width: 0; }
+.emergency-contact-row strong { color: #233951; font-size: 12.5px; }
+.emergency-contact-row small { color: #64768c; font-size: 11px; }
+.emergency-contact-form { display: grid; grid-template-columns: minmax(120px, 1fr) 64px minmax(110px, 1fr) minmax(100px, 0.8fr) auto; gap: 6px; align-items: center; }
+.athlete-sport-list { display: grid; gap: 8px; }
+.athlete-sport-card { display: grid; gap: 10px; padding: 11px; border: 1px solid #dce5ee; border-radius: 8px; background: #fff; }
+.athlete-sport-card-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.athlete-sport-card-head > strong { flex: 1; min-width: 0; color: #253a52; font-size: 13px; }
+.athlete-sport-mark { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 7px; background: #e8f4f1; color: #08785b; font-size: 10px; font-weight: 800; }
+.athlete-link-fields { padding-top: 9px; border-top: 1px solid #edf1f5; }
+.athlete-form-actions { position: sticky; bottom: -22px; margin: 0 -22px -22px; padding: 13px 22px 18px; background: #fff; border-top: 1px solid #e5ebf2; }
+
+/* Club registration */
+.club-form-sections { display: grid; gap: 18px; max-height: 72vh; overflow-y: auto; padding: 1px 8px 5px 0; }
+.club-form-section { display: grid; gap: 13px; padding-bottom: 17px; border-bottom: 1px solid #e3eaf1; }
+.club-form-section:last-child { padding-bottom: 0; border-bottom: 0; }
+.club-form-section .wizard-section-heading { align-items: flex-start; }
+.club-color-field { display: flex; align-items: center; gap: 9px; min-height: 40px; }
+.club-color-field input[type="color"] { width: 42px; height: 38px; padding: 3px; border: 1px solid #ccd8e8; border-radius: 7px; background: #fff; }
+.club-color-field span { color: #64768c; font-size: 12px; text-transform: uppercase; }
+.club-sector-email-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: 9px; align-items: end; }
+.club-sector-email-list { display: grid; gap: 6px; }
+.club-sector-email-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid #dce5ee; border-radius: 7px; }
+.club-sector-email-row > span { display: grid; gap: 3px; min-width: 0; }
+.club-sector-email-row strong { color: #233951; font-size: 12.5px; }
+.club-sector-email-row small { color: #64768c; font-size: 11px; overflow-wrap: anywhere; }
+
 /* Helpers */
 .muted { color: #63768f; font-size: 13px; }
 .muted-sm { color: #6c7f97; font-size: 11.5px; }
@@ -567,6 +664,21 @@ button.stat:hover { transform: translateY(-2px); border-color: #86b0ff; }
   .context { flex: 1; }
   .context select { max-width: 100%; width: 100%; }
   .fields-grid, .detail-grid, .stage-grid, .inline-form, .stats-grid.cols-3 { grid-template-columns: 1fr; }
+  .wizard-summary { grid-template-columns: 1fr auto; }
+  .wizard-progress { grid-column: 1 / -1; grid-row: 2; }
+  .wizard-steps { margin-right: -4px; }
+  .wizard-step { flex: 0 0 auto; }
+  .wizard-content { max-height: 56vh; }
+  .entity-multi, .device-grid, .logo-upload-grid { grid-template-columns: 1fr; }
+  .circuit-select-row, .circuit-create-form { grid-template-columns: 1fr; }
+  .athlete-form-sections { max-height: 62vh; }
+  .club-form-sections { max-height: 62vh; }
+  .club-sector-email-form { grid-template-columns: 1fr; }
+  .emergency-contact-form { grid-template-columns: 1fr 70px; }
+  .athlete-sport-card-head { flex-wrap: wrap; }
+  .athlete-sport-card-head > strong { flex: 1 1 calc(100% - 45px); }
+  .athlete-form-actions { bottom: -22px; }
+  .wizard-section-heading { align-items: flex-start; }
   .hero img { width: 72px; }
   .record { flex-wrap: wrap; }
   .record-main { flex-basis: 100%; }
@@ -691,6 +803,9 @@ button.stat:hover { transform: translateY(-2px); border-color: #86b0ff; }
   flex-shrink: 0;
 }
 .table-person { display: flex; align-items: center; gap: 9px; }
+.relay-components-grid { display: grid; gap: 7px; }
+.relay-component-row { display: grid; grid-template-columns: 38px minmax(0, 1fr) minmax(100px, 0.35fr); align-items: center; gap: 7px; }
+.relay-component-row > span { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: #edf4ff; color: #145fd8; font-size: 12px; font-weight: 800; }
 .crest-square {
   width: 44px;
   height: 44px;
@@ -989,9 +1104,7 @@ button.stat:hover { transform: translateY(-2px); border-color: #86b0ff; }
   display: grid;
   place-items: center;
   padding: 24px 16px;
-  background: radial-gradient(ellipse at 20% 0%, #dbeafe 0%, transparent 45%),
-              radial-gradient(ellipse at 85% 95%, #d1fae5 0%, transparent 40%),
-              #eef3fa;
+  background: linear-gradient(135deg, #edf4fb 0%, #f7f9fc 58%, #e6f3ef 100%);
   position: relative;
   overflow: hidden;
 }
@@ -1012,7 +1125,7 @@ button.stat:hover { transform: translateY(-2px); border-color: #86b0ff; }
 .login-card {
   background: #fff;
   border: 1px solid #dce5f2;
-  border-radius: 20px;
+  border-radius: 8px;
   padding: 32px;
   box-shadow: 0 20px 50px #10264b14;
 }
@@ -1026,8 +1139,8 @@ button.stat:hover { transform: translateY(-2px); border-color: #86b0ff; }
 .login-brand-mark {
   width: 48px;
   height: 48px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #0a1933, #102d5c);
+  border-radius: 8px;
+  background: linear-gradient(135deg, #091b3c, #145fd8);
   display: grid;
   place-items: center;
   padding: 6px;
@@ -1067,11 +1180,11 @@ button.stat:hover { transform: translateY(-2px); border-color: #86b0ff; }
   width: 100%;
   padding: 12px 16px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #10264b, #005be8);
+  background: #145fd8;
   color: #fff;
   font-size: 14px;
   font-weight: 700;
-  box-shadow: 0 6px 18px #005be82e;
+  box-shadow: 0 4px 12px #145fd82b;
   transition: transform 0.12s, filter 0.12s;
 }
 .login-submit:hover { filter: brightness(1.06); transform: translateY(-1px); }
