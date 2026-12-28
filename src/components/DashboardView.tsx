@@ -7,6 +7,7 @@ import {
   getSportName,
   money,
   statusTone,
+  todayIso,
 } from "../domain";
 import type { Database, PageId } from "../types";
 import { Icon } from "./Icons";
@@ -66,7 +67,7 @@ export function DashboardView({
   );
 
   const upcomingEvents = [...eventos]
-    .filter((e) => e.situacao !== "Cancelado" && e.situacao !== "Encerrado")
+    .filter((e) => e.data >= todayIso() && e.situacao !== "Cancelado" && e.situacao !== "Encerrado")
     .sort((a, b) => a.data.localeCompare(b.data))
     .slice(0, 5);
 
@@ -74,8 +75,8 @@ export function DashboardView({
   const topStandings = topCircuit ? computeCircuitStandings(db, topCircuit, "Individual").slice(0, 5) : [];
 
   return (
-    <div className="page-stack">
-      <section className="hero">
+    <div className="page-stack dashboard-workspace">
+      <section className="hero dashboard-hero">
         <div className="hero-copy">
           <div className="eyebrow">
             {entityObj
@@ -90,7 +91,7 @@ export function DashboardView({
           </p>
           <div className="hero-actions">
             <button type="button" className="hero-btn primary-light" onClick={() => onNavigate("inscricoes")}>
-              <Icon name="ticket" size={16} /> Nova inscrição
+              <Icon name="ticket" size={16} /> Gerir inscrições
             </button>
             <button type="button" className="hero-btn ghost" onClick={() => onNavigate("fluxo-caixa")}>
               <Icon name="trending" size={16} /> Ver fluxo de caixa
@@ -100,6 +101,10 @@ export function DashboardView({
         <img src="/sportfit-symbol.png" alt="" />
       </section>
 
+      <div className="dashboard-section-title">
+        <div><div className="eyebrow blue">RESUMO OPERACIONAL</div><h2>Indicadores do espaço</h2></div>
+        <span>{entityObj ? entityObj.sigla : "Todas as entidades"}</span>
+      </div>
       <div className="stats-grid">
         <button type="button" className="stat" onClick={() => onNavigate(selectedEntity ? "filiacoes" : "entidades")}>
           <span className="stat-icon">
@@ -160,6 +165,24 @@ export function DashboardView({
           <span>Chamados abertos</span>
         </button>
       </div>
+
+      <section className="dashboard-quick">
+        <div className="dashboard-section-title"><div><div className="eyebrow blue">ACESSO RÁPIDO</div><h2>Operações esportivas</h2></div></div>
+        <div className="dashboard-quick-grid">
+          {([
+            ["eventos", "calendar", "Eventos", "Calendário e competições"],
+            ["circuitos", "route", "Circuitos", "Temporadas e etapas"],
+            ["atletas", "person", "Atletas", "Cadastros e vínculos"],
+            ["modalidades", "activity", "Modalidades", "Catálogo e habilitações"],
+          ] as const).map(([id, icon, label, description]) => (
+            <button type="button" className="dashboard-quick-card" key={id} onClick={() => onNavigate(id)}>
+              <span className="quick-icon"><Icon name={icon} size={20} /></span>
+              <span><strong>{label}</strong><small>{description}</small></span>
+              <Icon name="chevronRight" size={16} />
+            </button>
+          ))}
+        </div>
+      </section>
 
       <div className="dashboard-grid">
         <section className="panel">

@@ -21,6 +21,8 @@ import {
   uid,
 } from "../domain";
 import { readLogoFile } from "../image";
+import { gerarBalizamento, gruposBalizamento } from "../balizamento";
+import { BalizamentoModal } from "./BalizamentoModal";
 import type {
   Atleta,
   AthleteEmergencyContact,
@@ -1309,6 +1311,7 @@ export function EventosView({ db, selectedEntity, actorName, setDb, notify }: Sh
 // 4. Inscrições (Individuais e por Equipes + Cobrança Financeira automática)
 // ============================================================
 export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }: SharedProps) {
+  const [balizamento, setBalizamento] = useState<{ inscricaoId?: string } | null>(null);
   const [typeFilter, setTypeFilter] = useState<"" | RegistrationType>("");
   const [draft, setDraft] = useState<{
     eventoId: string;
@@ -1470,18 +1473,29 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
     );
   }
 
-  function balizeQuick(ins: Inscricao) {
-    setDb((prev) => {
-      const confirmed = prev.inscricoes.filter((item) => item.eventoId === ins.eventoId && item.provaId === ins.provaId && item.statusBalizamento === "Confirmada");
-      const serie = Math.floor(confirmed.length / 8) + 1;
-      const raia = (confirmed.length % 8) + 1;
-      return {
-        ...prev,
-        inscricoes: prev.inscricoes.map((item) => item.id === ins.id ? { ...item, raia, serie, statusBalizamento: "Confirmada" } : item),
-        historico: addAudit(prev, { usuario: actorName, entidadeId: ins.entidadeId, modulo: "Inscrições", acao: "Edição", resumo: `Inscrição ${ins.codigo} balizada na série ${serie}, raia ${raia}.` }),
-      };
-    });
-    notify("Balizamento confirmado.");
+  function aplicarBalizamento(chave: string, primeiraRaia: number, ultimaRaia: number) {
+    const grupo = db.eventos
+      .filter((ev) => !selectedEntity || ev.entidadeId === selectedEntity)
+      .flatMap((ev) => gruposBalizamento(db.inscricoes, ev.id))
+      .find((item) => item.chave === chave);
+    if (!grupo) return;
+    const posicoes = gerarBalizamento(grupo.inscricoes, primeiraRaia, ultimaRaia);
+    if (!posicoes.length) return;
+    const porInscricao = new Map(posicoes.map((posicao) => [posicao.inscricaoId, posicao]));
+    const evento = db.eventos.find((ev) => ev.id === grupo.eventoId);
+    if (!evento) return;
+    setDb((prev) => ({
+      ...prev,
+      inscricoes: prev.inscricoes.map((item) => {
+        const posicao = porInscricao.get(item.id);
+        return posicao ? { ...item, serie: posicao.serie, raia: posicao.raia, statusBalizamento: "Confirmada" as const } : item;
+      }),
+      historico: addAudit(prev, {
+        usuario: actorName, entidadeId: evento.entidadeId, modulo: "Balizamento", acao: "Edição",
+        resumo: `Balizamento de ${posicoes.length} inscrições em ${evento.nome}, raias ${primeiraRaia} a ${ultimaRaia}.`,
+      }),
+    }));
+    notify(`Balizamento confirmado para ${posicoes.length} inscrições.`);
   }
 
   function confirmPaymentQuick(ins: Inscricao) {
@@ -1515,6 +1529,7 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
           <p>Inscrições individuais e por equipe com geração automática de cobrança em Gestão financeira.</p>
         </div>
         <div className="row-actions">
+          <button type="button" className="secondary" onClick={() => setBalizamento({})}>Balizamento por séries</button>
           <button type="button" className="secondary" onClick={() => printTableReport("Relação de Inscritos / Startlist", selectedEntity ? getEntityName(db, selectedEntity) : "Visão global", ["Código", "Participante", "Evento", "Clube", "Categoria", "Prova", "Série", "Raia", "Tempo entrada", "Status"], list.map((item) => { const who = item.tipo === "Equipe" ? getTeamName(db, item.equipeId) : getAthleteName(db, item.atletaId); return [item.codigo, who, getEventName(db, item.eventoId), getClubName(db, item.clubeId), getCategoryName(db, item.categoriaId), db.provas.find((prova) => prova.id === item.provaId)?.nome || item.prova || "—", item.serie || "—", item.raia || "—", item.tempoEntrada || "—", item.statusBalizamento || "Pendente"]; }))}><Icon name="download" size={16} /> Imprimir inscritos</button>
           <button type="button" className="secondary" onClick={() => openNew("Equipe")}>
             <Icon name="team" size={16} /> Inscrever equipe
@@ -1562,8 +1577,8 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
                   </div>
                   <Badge label={i.situacao} tone={statusTone(i.situacao)} />
                   <div className="row-actions">
-                    {i.statusBalizamento !== "Confirmada" && i.statusBalizamento !== "Cortada" && (
-                      <button type="button" className="secondary sm" onClick={() => balizeQuick(i)}>Balizar</button>
+                    {i.situacao === "Confirmada" && i.statusBalizamento !== "Cortada" && (
+                      <button type="button" className="secondary sm" onClick={() => setBalizamento({ inscricaoId: i.id })}>Balizar grupo</button>
                     )}
                     {i.situacao === "Pendente" && (
                       <button type="button" className="primary sm" onClick={() => confirmPaymentQuick(i)}>
@@ -1579,6 +1594,9 @@ export function InscricoesView({ db, selectedEntity, actorName, setDb, notify }:
           <EmptyState icon="ticket" title="Nenhuma inscrição registrada" description="Crie uma inscrição individual ou por equipe." />
         )}
       </section>
+
+      {balizamento && <BalizamentoModal db={db} selectedEntity={selectedEntity} inscricaoId={balizamento.inscricaoId}
+        onClose={() => setBalizamento(null)} onApply={aplicarBalizamento} />}
 
       {draft && (
         <Modal eyebrow="Integrado ao Financeiro" title={`Nova inscrição · ${draft.tipo}`} onClose={() => setDraft(null)}>

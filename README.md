@@ -27,12 +27,21 @@ Os arquivos distribuíveis são gerados na pasta `dist/`.
 
 A interface atual inclui:
 
-- Área administrativa com visão inicial em Circuitos e Temporadas
+- Área administrativa com visão geral dos indicadores e atalhos operacionais
 - Portal público com calendário, entidades, modalidades, clubes, notícias e resultados
 - Persistência local no navegador
 - Dados de demonstração restauráveis pelo painel
 - Navegação por perfil de gestão e seleção da entidade ativa
 - Interface responsiva para desktop e dispositivos móveis
+
+## Navegação do painel
+
+O painel reúne as áreas institucional, esportiva, financeira, do portal e da administração em um menu lateral. A busca encontra páginas pelo nome ou descrição. A estrela permite guardar atalhos no navegador.
+
+- Use Ctrl+K ou Cmd+K para acessar a busca.
+- Recolha o menu no desktop ou abra a navegação pelo botão de menu no celular.
+- Selecione a entidade no cabeçalho para consultar o espaço de trabalho correspondente.
+- A visão geral reúne indicadores, eventos próximos e acessos rápidos às operações.
 
 ## Recursos implementados
 
@@ -74,6 +83,10 @@ A interface atual inclui:
 - Inscrições individuais e por equipe
 - Validação de duplicidade e elegibilidade por categoria
 - Tempo de entrada, série, raia e status de balizamento
+- Prévia de balizamento por prova, categoria, etapa e tipo de inscrição
+- Distribuição de inscrições confirmadas em séries equilibradas, com tempos mais rápidos nas séries finais e raias centrais
+- Faixa de raias configurável, com valores iniciais da configuração do evento
+- Confirmação ou substituição do balizamento do grupo e registro no histórico
 - Resultados de rascunho, revisão e publicação
 - Desqualificação, motivo de DQ, reação e pontuação indexada
 - Rankings gerais, ranking por clube e classificação acumulada
@@ -129,7 +142,7 @@ Como não há backend nesta versão, o conteúdo é específico do navegador e d
 
 ### Fase 2 — Operação competitiva
 
-- Concluir balizamento automático por tempo de entrada
+- Ampliar o balizamento existente com regras específicas de finais e critérios de cada competição
 - Implementar séries, raias, cortes e reclassificação
 - Gerar startlists e resultados oficiais em PDF
 - Integrar importação e exportação de arquivos esportivos
